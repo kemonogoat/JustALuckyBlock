@@ -1,0 +1,3 @@
+{"type":"minecraft:crafting_shaped","category":"building","pattern":["GGG","GCG","GGG"],
+ "key":{"G":{"item":"minecraft:gold_ingot"},"C":{"item":"minecraft:chest"}},
+ "result":{"id":"justaluckyblock:lucky_block","count":1}}
