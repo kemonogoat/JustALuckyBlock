@@ -150,8 +150,14 @@ public final class LuckyEvents {
             l.getServer().tickRateManager().setTickRate(20f);
             l.getServer().getPlayerList().broadcastSystemMessage(Component.translatable("msg.justaluckyblock.tick_normal").withColor(0x55FFFF), false);
         }
+        if (LuckyGame.racing() && R.nextInt(100) == 0) {   // ¡estrella!
+            LuckyGame.star(pl, "lucky");
+            l.sendParticles(ParticleTypes.TOTEM_OF_UNDYING, p.getX() + 0.5, p.getY() + 0.5, p.getZ() + 0.5, 40, 0.4, 0.6, 0.4, 0.3);
+            return;
+        }
         boolean lucky = R.nextFloat() < 0.55f;
         Ev ev = pick(lucky ? GOOD : BAD);
+        while (ev.id.equals("crumble") && roofed(l, pl)) ev = pick(BAD);   // nunca dentro de un túnel
         while (wasFast && ev.id.equals("tick_rush")) ev = pick(BAD);
         Ctx c = new Ctx(l, p, pl);
         l.sendParticles(lucky ? ParticleTypes.HAPPY_VILLAGER : ParticleTypes.ANGRY_VILLAGER, c.c().x, c.c().y, c.c().z, 12, 0.4, 0.4, 0.4, 0.1);
@@ -159,6 +165,12 @@ public final class LuckyEvents {
         pl.displayClientMessage(Component.translatable(lucky ? "msg.justaluckyblock.lucky" : "msg.justaluckyblock.unlucky",
                 Component.translatable("event.justaluckyblock." + ev.id)).withColor(lucky ? 0x55FF55 : 0xFF5555), true);
         ev.run.accept(c);
+    }
+
+    /** ¿Hay techo encima del jugador (túnel)? */
+    private static boolean roofed(ServerLevel l, ServerPlayer pl) {
+        for (int y = 2; y <= 8; y++) if (!l.getBlockState(pl.blockPosition().above(y)).isAir()) return true;
+        return false;
     }
 
     private static Ev pick(List<Ev> evs) {
@@ -858,6 +870,32 @@ public final class LuckyEvents {
             if (now % 10 == 0 && !BOSSES.isEmpty()) bossTick(null);
             LuckyRace.tick(e.getServer());
             if (now % 10 == 5) LuckyRace.checkPlayers(e.getServer());
+            LuckyGame.tick(e.getServer());
+        }
+
+        @SubscribeEvent
+        public void onStarted(net.neoforged.neoforge.event.server.ServerStartedEvent e) {
+            LuckyRace.resume(e.getServer().overworld());
+        }
+
+        @SubscribeEvent
+        public void onStopping(net.neoforged.neoforge.event.server.ServerStoppingEvent e) {
+            LuckyGame.stop();
+        }
+
+        @SubscribeEvent
+        public void onDeath(net.neoforged.neoforge.event.entity.living.LivingDeathEvent e) {
+            if (e.getEntity() instanceof ServerPlayer p) LuckyGame.onDeath(p);
+        }
+
+        @SubscribeEvent
+        public void onRespawn(net.neoforged.neoforge.event.entity.player.PlayerEvent.PlayerRespawnEvent e) {
+            if (e.getEntity() instanceof ServerPlayer p) LuckyGame.onRespawn(p);
+        }
+
+        @SubscribeEvent
+        public void onHurt(net.neoforged.neoforge.event.entity.living.LivingIncomingDamageEvent e) {
+            if (LuckyGame.blockPvp(e.getEntity(), e.getSource())) e.setCanceled(true);
         }
 
         @SubscribeEvent
@@ -926,6 +964,43 @@ public final class LuckyEvents {
                                         ok ? "msg.justaluckyblock.race_start" : "msg.justaluckyblock.race_busy", n).withColor(0xFFDD55), false);
                                 return ok ? 1 : 0;
                             })))
+                    .then(Commands.literal("option")
+                            .then(Commands.literal("length").then(Commands.argument("blocks", com.mojang.brigadier.arguments.IntegerArgumentType.integer(500, 5000)).executes(ctx -> {
+                                var d = LuckyRace.Data.get(ctx.getSource().getLevel());
+                                d.optLen = com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(ctx, "blocks");
+                                d.setDirty();
+                                LuckyLobby.refreshSigns(ctx.getSource().getLevel());
+                                ctx.getSource().getServer().getPlayerList().broadcastSystemMessage(Component.translatable("msg.justaluckyblock.opt_len", d.optLen).withColor(0xFFDD55), false);
+                                return 1;
+                            })))
+                            .then(Commands.literal("race").executes(ctx -> {
+                                var d = LuckyRace.Data.get(ctx.getSource().getLevel());
+                                d.optRace = !d.optRace;
+                                d.setDirty();
+                                LuckyLobby.refreshSigns(ctx.getSource().getLevel());
+                                ctx.getSource().getServer().getPlayerList().broadcastSystemMessage(Component.translatable(d.optRace ? "msg.justaluckyblock.opt_race_on" : "msg.justaluckyblock.opt_race_off").withColor(0xFFDD55), false);
+                                return 1;
+                            }))
+                            .then(Commands.literal("keepinv").executes(ctx -> {
+                                var d = LuckyRace.Data.get(ctx.getSource().getLevel());
+                                d.optKeep = !d.optKeep;
+                                d.setDirty();
+                                LuckyLobby.refreshSigns(ctx.getSource().getLevel());
+                                LuckyGame.applyKeepInventory(ctx.getSource().getLevel(), d.optKeep);
+                                ctx.getSource().getServer().getPlayerList().broadcastSystemMessage(Component.translatable(d.optKeep ? "msg.justaluckyblock.opt_keep_on" : "msg.justaluckyblock.opt_keep_off").withColor(0xFFDD55), false);
+                                return 1;
+                            }))
+                            .then(Commands.literal("stopgame").executes(ctx -> { LuckyGame.stop(); return 1; })))
+                    .then(Commands.literal("arena").executes(ctx -> {
+                        LuckyArena.buildRoom(ctx.getSource().getLevel());
+                        String th = LuckyArena.buildArena(ctx.getSource().getLevel());
+                        ctx.getSource().sendSuccess(() -> Component.literal("arena (" + th + "): " + LuckyArena.ARENA.toShortString() + " · sala: " + LuckyArena.ROOM.toShortString()), true);
+                        return 1;
+                    }).then(Commands.argument("theme", com.mojang.brigadier.arguments.IntegerArgumentType.integer(0, LuckyArena.THEMES.length - 1)).executes(ctx -> {
+                        String th = LuckyArena.buildArena(ctx.getSource().getLevel(), com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(ctx, "theme"));
+                        ctx.getSource().sendSuccess(() -> Component.literal("arena (" + th + ")"), true);
+                        return 1;
+                    })))
                     .then(Commands.literal("lobby").executes(ctx -> {
                         LuckyLobby.build(ctx.getSource().getLevel());
                         ctx.getSource().sendSuccess(() -> Component.translatable("msg.justaluckyblock.lobby_built"), true);

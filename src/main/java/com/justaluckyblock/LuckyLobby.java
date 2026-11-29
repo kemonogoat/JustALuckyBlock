@@ -32,6 +32,15 @@ public final class LuckyLobby {
     static final int R = 12, H1 = 7, H2 = 6, Y = LuckyRace.Y;
     static final int TOP = Y + H1 + H2;   // base de la cúpula
 
+    /** Encima del bloque de magnetita del lobby, mirando hacia la fuente. */
+    public static final BlockPos SPAWN = new BlockPos(-6, Y + 2, 0);
+    public static final float SPAWN_YAW = -90f;
+
+    /** Lleva al jugador al punto de aparición del lobby (de pie sobre la magnetita). */
+    public static void toSpawn(net.minecraft.server.level.ServerPlayer p) {
+        p.teleportTo(p.server.overworld(), SPAWN.getX() + 0.5, SPAWN.getY(), SPAWN.getZ() + 0.5, SPAWN_YAW, 0f);
+    }
+
     /** ¿Está dentro del lobby? (para protegerlo) */
     public static boolean inside(BlockPos p) {
         return p.getX() * p.getX() + p.getZ() * p.getZ() <= (R + 3) * (R + 3) && p.getY() >= Y - 2 && p.getY() <= TOP + R + 2;
@@ -46,11 +55,12 @@ public final class LuckyLobby {
             for (int z = -22; z <= 22; z++)
                 for (int y = Y - 1; y <= TOP + R + 2; y++) set(l, x, y, z, air);
         BlockPos origin = new BlockPos(-16, Y - 1, -16);
-        tpl.get().placeInWorld(l, origin, origin, new net.minecraft.world.level.levelgen.structure.templatesystem.StructurePlaceSettings(),
+        tpl.get().placeInWorld(l, origin, origin, new net.minecraft.world.level.levelgen.structure.templatesystem.StructurePlaceSettings().setKnownShape(true),
                 l.random, Block.UPDATE_CLIENTS);
+        refreshSigns(l);
         l.getGameRules().getRule(GameRules.RULE_COMMANDBLOCKOUTPUT).set(false, l.getServer());
         l.getGameRules().getRule(GameRules.RULE_SPAWN_RADIUS).set(0, l.getServer());
-        l.setDefaultSpawnPos(new BlockPos(5, Y + 1, 0), 90f);
+        l.setDefaultSpawnPos(SPAWN, SPAWN_YAW);
     }
 
     private static void buildProcedural(ServerLevel l) {
@@ -149,6 +159,32 @@ public final class LuckyLobby {
         l.getGameRules().getRule(GameRules.RULE_COMMANDBLOCKOUTPUT).set(false, l.getServer());
         l.getGameRules().getRule(GameRules.RULE_SPAWN_RADIUS).set(0, l.getServer());
         l.setDefaultSpawnPos(new BlockPos(5, Y + 1, 0), 90f);
+    }
+
+    // carteles de opciones del muro este (de la plantilla): largo 1000/1600/2250, modo carrera, keep inventory
+    private static final int[][] LEN_SIGNS = {{10, 101, 4, 1000}, {10, 103, 4, 1600}, {10, 105, 4, 2250}};
+    private static final BlockPos RACE_SIGN = new BlockPos(10, 102, -4), KEEP_SIGN = new BlockPos(10, 104, -4);
+
+    /** Escribe en los carteles de opciones el estado actual (con brillo). */
+    public static void refreshSigns(ServerLevel l) {
+        LuckyRace.Data d = LuckyRace.Data.get(l);
+        for (int[] s : LEN_SIGNS) {
+            boolean on = d.optLen == s[3];
+            optSign(l, new BlockPos(s[0], s[1], s[2]), Component.translatable("sign.justaluckyblock.blocks", s[3]).withColor(on ? 0x2E8B2E : 0x555555),
+                    Component.literal(">>>>>>>>>").withColor(0x3A2A10), Component.translatable(on ? "sign.justaluckyblock.selected" : "sign.justaluckyblock.choose_this").withColor(on ? 0x2E8B2E : 0x777777));
+        }
+        optSign(l, RACE_SIGN, Component.translatable("sign.justaluckyblock.race_mode").withColor(0x3A2A10), Component.literal("<<<<<<<<<").withColor(0x3A2A10),
+                Component.translatable(d.optRace ? "sign.justaluckyblock.on" : "sign.justaluckyblock.off").withColor(d.optRace ? 0x2E8B2E : 0xB02020));
+        optSign(l, KEEP_SIGN, Component.translatable("sign.justaluckyblock.keep_inv").withColor(0x3A2A10), Component.literal("<<<<<<<<<").withColor(0x3A2A10),
+                Component.translatable(d.optKeep ? "sign.justaluckyblock.on" : "sign.justaluckyblock.off").withColor(d.optKeep ? 0x2E8B2E : 0xB02020));
+    }
+
+    private static void optSign(ServerLevel l, BlockPos at, Component a, Component b, Component c) {
+        if (!(l.getBlockEntity(at) instanceof SignBlockEntity s)) return;
+        s.setText(s.getFrontText().setMessage(0, a).setMessage(1, b).setMessage(2, c).setMessage(3, Component.empty()).setHasGlowingText(true), true);
+        s.setWaxed(true);
+        s.setChanged();
+        l.sendBlockUpdated(at, s.getBlockState(), s.getBlockState(), 3);
     }
 
     /** x del primer bloque de muro desde el centro hacia el oeste (-1) o el este (+1), en la fila z. */

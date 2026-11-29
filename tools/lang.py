@@ -88,6 +88,44 @@ base.update({
  "msg.justaluckyblock.race_oldgen": ("The previous race was made by an older version and can't be erased: use a new world for a clean map",
    "El circuito anterior es de una versión vieja y no se puede borrar: usa un mundo nuevo para tenerlo limpio"),
 })
+
+base.update({
+ "msg.justaluckyblock.race_bar": ("Building the race…", "Generando el circuito…"),
+ "msg.justaluckyblock.finished_time": ("%s reached the finish! Place %s · %s", "¡%s llegó a la meta! Puesto %s · %s"),
+ "msg.justaluckyblock.last_call_title": ("5 MINUTES LEFT!", "¡QUEDAN 5 MINUTOS!"),
+ "msg.justaluckyblock.last_call_sub": ("Someone already won the race", "Alguien ya ganó la carrera"),
+ "msg.justaluckyblock.prep_title": ("Get ready!", "¡Prepárate!"),
+ "msg.justaluckyblock.prep_sub": ("Craft and prepare: the arena starts soon", "Craftea y prepárate: pronto empieza la arena"),
+ "msg.justaluckyblock.arena_sub": ("Last one standing wins a star", "El último en pie gana una estrella"),
+ "msg.justaluckyblock.tiebreaker": ("TIEBREAKER", "DESEMPATE"),
+ "msg.justaluckyblock.fight": ("FIGHT!", "¡A PELEAR!"),
+ "msg.justaluckyblock.eliminated": ("%s was eliminated", "%s fue eliminado"),
+ "msg.justaluckyblock.champion": ("%s is the champion!", "¡%s es el campeón!"),
+ "msg.justaluckyblock.champion_sub": ("%s stars", "%s estrellas"),
+ "msg.justaluckyblock.star_first": ("★ %s won the race!", "★ ¡%s ganó la carrera!"),
+ "msg.justaluckyblock.star_arena": ("★ %s won the arena!", "★ ¡%s ganó la arena!"),
+ "msg.justaluckyblock.star_lucky": ("★ %s found a star in a lucky block!", "★ ¡%s encontró una estrella en un lucky block!"),
+ "msg.justaluckyblock.opt_len": ("Track length: %s blocks", "Largo del circuito: %s bloques"),
+ "msg.justaluckyblock.opt_race_on": ("Race mode: ON", "Modo carrera: SÍ"), "msg.justaluckyblock.opt_race_off": ("Race mode: OFF", "Modo carrera: NO"),
+ "msg.justaluckyblock.opt_keep_on": ("Keep inventory: ON", "Conservar inventario: SÍ"), "msg.justaluckyblock.opt_keep_off": ("Keep inventory: OFF", "Conservar inventario: NO"),
+ "board.justaluckyblock.title": ("★ Lucky Race ★", "★ Lucky Race ★"),
+ "board.justaluckyblock.race": ("Time %s", "Tiempo %s"), "board.justaluckyblock.last_call": ("Last call %s", "Últimos %s"),
+ "board.justaluckyblock.prep": ("Preparing %s", "Preparación %s"), "board.justaluckyblock.arena": ("Arena · %s alive", "Arena · %s vivos"),
+ "board.justaluckyblock.tiebreak": ("Tiebreaker · %s alive", "Desempate · %s vivos"), "board.justaluckyblock.end": ("Finished", "Terminado"),
+ "board.justaluckyblock.info": ("%s blocks · %s", "%s bloques · %s"),
+ "board.justaluckyblock.keep_on": ("keep inv.", "conserva inv."), "board.justaluckyblock.keep_off": ("loses inv.", "pierde inv."),
+ "sign.justaluckyblock.blocks": ("%s BLOCKS", "%s BLOQUES"), "sign.justaluckyblock.selected": ("✔ selected", "✔ elegido"),
+ "sign.justaluckyblock.choose_this": ("press", "pulsar"), "sign.justaluckyblock.race_mode": ("RACE MODE", "MODO CARRERA"),
+ "sign.justaluckyblock.keep_inv": ("KEEP INVENTORY", "CONSERVAR INV."), "sign.justaluckyblock.on": ("ON", "SÍ"), "sign.justaluckyblock.off": ("OFF", "NO"),
+})
+
+base.update({
+ "board.justaluckyblock.mode": ("Mode: %s", "Modo: %s"), "board.justaluckyblock.mode_race": ("Lucky Race", "Lucky Race"),
+ "board.justaluckyblock.mode_free": ("Free", "Libre"), "board.justaluckyblock.keep": ("Keep inventory: %s", "Keep inventory: %s"),
+ "board.justaluckyblock.length": ("Length: %s blocks", "Largo: %s bloques"),
+ "msg.justaluckyblock.race_wiping": ("Clearing everything… %s", "Borrando todo… %s"),
+ "bar.justaluckyblock.prep": ("⚔ Arena in %s · get ready!", "⚔ Arena en %s · ¡prepárate!"),
+})
 for k, v in ev.items(): base["event.justaluckyblock." + k] = v
 for k, v in gui.items(): base["gui.justaluckyblock." + k] = v
 for k, (e, s) in base.items():
