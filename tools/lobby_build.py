@@ -1,5 +1,6 @@
 import sys, gzip, math, json; sys.path.insert(0,sys.argv[1]); import nbt  # argv[1] = carpeta con nbt.py (tools/)
 W, OUT = sys.argv[2], sys.argv[3]
+RAW = "--raw" in sys.argv   # tal cual está en el mundo (cambios hechos a mano): sin rehacer cúpula, cristales ni tapas
 X0,X1,Y0,Y1,Z0,Z1 = -16,16,99,126,-16,16
 TOP, R = 113, 12.45
 bl, bes = nbt.blocks(W, X0,X1,Y0,Y1,Z0,Z1)
@@ -9,56 +10,57 @@ for x in range(X0,X1+1):
     for y in range(Y0,Y1+1):
         for z in range(Z0,Z1+1):
             b=bl.get((x,y,z),AIR)
-            if y>TOP and b[0].endswith("glass"): b=AIR          # la cúpula vieja se rehace
+            if not RAW and y>TOP and b[0].endswith("glass"): b=AIR          # la cúpula vieja se rehace
             world[(x,y,z)]=b
-# los paneles flotantes de colores de una versión anterior se quitan (los blancos son decoración puesta a mano)
-for (x,y,z),b in list(world.items()):
-    if y>TOP and b[0].endswith("stained_glass_pane") and not b[0].endswith("white_stained_glass_pane") and \
-       all(world.get((x+dx,y+dy,z+dz),AIR)==AIR for dx,dy,dz in ((1,0,0),(-1,0,0),(0,1,0),(0,-1,0),(0,0,1),(0,0,-1))):
-        world[(x,y,z)]=AIR
-# cúpula: cáscara fina de una esfera perfecta (centro 0,TOP,0), sin huecos
-def inside(x,y,z): return x*x+(y-TOP)**2+z*z <= R*R
-shell=set()
-for x in range(X0,X1+1):
-    for z in range(Z0,Z1+1):
-        for y in range(TOP+1,Y1+1):
-            if inside(x,y,z) and any(not inside(x+dx,y+dy,z+dz) for dx,dy,dz in ((1,0,0),(-1,0,0),(0,1,0),(0,-1,0),(0,0,1),(0,0,-1))):
-                shell.add((x,y,z))
-for p in shell: world[p]=("minecraft:glass",{})
-# las cadenas de las lámparas llegan hasta la cúpula nueva
-for (x,y,z),b in list(world.items()):
-    if b[0]=="minecraft:chain" and world.get((x,y+1,z),AIR)==AIR:
-        yy=y+1
-        while yy<=Y1 and (x,yy,z) not in shell: world[(x,yy,z)]=("minecraft:chain",{"axis":"y","waterlogged":"false"}); yy+=1
-# paneles de cristal flotando: posiciones al azar dentro de la cúpula, sin tocarse ni tocar nada, colores variados
-import random
-rnd=random.Random(20261128)
-cols=["red","orange","yellow","lime","green","cyan","light_blue","blue","purple","magenta","pink","brown"]
-def free(p,extra):
-    x,y,z=p
-    for dx in (-1,0,1):
-        for dy in (-1,0,1):
-            for dz in (-1,0,1):
-                q=(x+dx,y+dy,z+dz)
-                if world.get(q,AIR)!=AIR or (q in extra and q!=p): return False
-    return True
-panes={}
-fixed=[p for p,b in world.items() if p[1]>TOP and b[0].endswith("stained_glass_pane")]
-tries=0
-while len(panes)<130 and tries<60000:
-    tries+=1
-    y=rnd.randint(TOP+2,TOP+10)
-    hr=math.sqrt(max(0,R*R-(y-TOP)**2))-2.2
-    if hr<1: continue
-    a_=rnd.random()*math.pi*2; rr=math.sqrt(rnd.random())*hr
-    p=(round(math.cos(a_)*rr),y,round(math.sin(a_)*rr))
-    if p in panes or not free(p,panes): continue
-    if any(abs(q[0]-p[0])<=1 and abs(q[2]-p[2])<=1 for q in list(panes)+fixed): continue   # nunca uno encima de otro
-    panes[p]=rnd.choice(cols)
-for p,c in panes.items():
-    ns=rnd.random()<0.5   # lámina plana en una de las dos direcciones
-    world[p]=("minecraft:%s_stained_glass_pane"%c,{"north":str(ns).lower(),"south":str(ns).lower(),"east":str(not ns).lower(),"west":str(not ns).lower(),"waterlogged":"false"})
-print("cúpula:",len(shell),"cristales flotantes:",len(panes))
+if not RAW:
+    # los paneles flotantes de colores de una versión anterior se quitan (los blancos son decoración puesta a mano)
+    for (x,y,z),b in list(world.items()):
+        if y>TOP and b[0].endswith("stained_glass_pane") and not b[0].endswith("white_stained_glass_pane") and \
+           all(world.get((x+dx,y+dy,z+dz),AIR)==AIR for dx,dy,dz in ((1,0,0),(-1,0,0),(0,1,0),(0,-1,0),(0,0,1),(0,0,-1))):
+            world[(x,y,z)]=AIR
+    # cúpula: cáscara fina de una esfera perfecta (centro 0,TOP,0), sin huecos
+    def inside(x,y,z): return x*x+(y-TOP)**2+z*z <= R*R
+    shell=set()
+    for x in range(X0,X1+1):
+        for z in range(Z0,Z1+1):
+            for y in range(TOP+1,Y1+1):
+                if inside(x,y,z) and any(not inside(x+dx,y+dy,z+dz) for dx,dy,dz in ((1,0,0),(-1,0,0),(0,1,0),(0,-1,0),(0,0,1),(0,0,-1))):
+                    shell.add((x,y,z))
+    for p in shell: world[p]=("minecraft:glass",{})
+    # las cadenas de las lámparas llegan hasta la cúpula nueva
+    for (x,y,z),b in list(world.items()):
+        if b[0]=="minecraft:chain" and world.get((x,y+1,z),AIR)==AIR:
+            yy=y+1
+            while yy<=Y1 and (x,yy,z) not in shell: world[(x,yy,z)]=("minecraft:chain",{"axis":"y","waterlogged":"false"}); yy+=1
+    # paneles de cristal flotando: posiciones al azar dentro de la cúpula, sin tocarse ni tocar nada, colores variados
+    import random
+    rnd=random.Random(20261128)
+    cols=["red","orange","yellow","lime","green","cyan","light_blue","blue","purple","magenta","pink","brown"]
+    def free(p,extra):
+        x,y,z=p
+        for dx in (-1,0,1):
+            for dy in (-1,0,1):
+                for dz in (-1,0,1):
+                    q=(x+dx,y+dy,z+dz)
+                    if world.get(q,AIR)!=AIR or (q in extra and q!=p): return False
+        return True
+    panes={}
+    fixed=[p for p,b in world.items() if p[1]>TOP and b[0].endswith("stained_glass_pane")]
+    tries=0
+    while len(panes)<130 and tries<60000:
+        tries+=1
+        y=rnd.randint(TOP+2,TOP+10)
+        hr=math.sqrt(max(0,R*R-(y-TOP)**2))-2.2
+        if hr<1: continue
+        a_=rnd.random()*math.pi*2; rr=math.sqrt(rnd.random())*hr
+        p=(round(math.cos(a_)*rr),y,round(math.sin(a_)*rr))
+        if p in panes or not free(p,panes): continue
+        if any(abs(q[0]-p[0])<=1 and abs(q[2]-p[2])<=1 for q in list(panes)+fixed): continue   # nunca uno encima de otro
+        panes[p]=rnd.choice(cols)
+    for p,c in panes.items():
+        ns=rnd.random()<0.5   # lámina plana en una de las dos direcciones
+        world[p]=("minecraft:%s_stained_glass_pane"%c,{"north":str(ns).lower(),"south":str(ns).lower(),"east":str(not ns).lower(),"west":str(not ns).lower(),"waterlogged":"false"})
+    print("cúpula:",len(shell),"cristales flotantes:",len(panes))
 # botones de opciones (muro este): bloque de comandos detrás del muro, tapado
 OPT={(10,101,5):"luckyblock option length 1000",(10,103,5):"luckyblock option length 1600",(10,105,5):"luckyblock option length 2250",
      (10,102,-5):"luckyblock option race",(10,104,-5):"luckyblock option keepinv"}
@@ -70,7 +72,7 @@ for (bx,by,bz),cmd in OPT.items():
         for dy in (-1,0,1):
             for dz in (-1,0,1):
                 q=(cx_+dx,cy_+dy,cz_+dz)
-                if q!=(cx_,cy_,cz_) and q not in [(o[0]+2,o[1],o[2]) for o in OPT] and world.get(q,AIR)==AIR: world[q]=("minecraft:quartz_bricks",{})
+                if not RAW and q!=(cx_,cy_,cz_) and q not in [(o[0]+2,o[1],o[2]) for o in OPT] and world.get(q,AIR)==AIR: world[q]=("minecraft:quartz_bricks",{})
     world[(cx_,cy_,cz_)]=("minecraft:command_block",{"conditional":"false","facing":"north"})
     extra_bes[(cx_,cy_,cz_)]=("c",{"id":(8,("str","minecraft:command_block")),"Command":(8,("str",cmd)),"TrackOutput":(1,("b",0)),
         "auto":(1,("b",0)),"powered":(1,("b",0)),"conditionMet":(1,("b",0)),"SuccessCount":(3,("i",0)),"UpdateLastExecution":(1,("b",1))})

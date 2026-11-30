@@ -173,10 +173,39 @@ public final class LuckyLobby {
             optSign(l, new BlockPos(s[0], s[1], s[2]), Component.translatable("sign.justaluckyblock.blocks", s[3]).withColor(on ? 0x2E8B2E : 0x555555),
                     Component.literal(">>>>>>>>>").withColor(0x3A2A10), Component.translatable(on ? "sign.justaluckyblock.selected" : "sign.justaluckyblock.choose_this").withColor(on ? 0x2E8B2E : 0x777777));
         }
+        playerSigns(l, d.optN);
         optSign(l, RACE_SIGN, Component.translatable("sign.justaluckyblock.race_mode").withColor(0x3A2A10), Component.literal("<<<<<<<<<").withColor(0x3A2A10),
                 Component.translatable(d.optRace ? "sign.justaluckyblock.on" : "sign.justaluckyblock.off").withColor(d.optRace ? 0x2E8B2E : 0xB02020));
         optSign(l, KEEP_SIGN, Component.translatable("sign.justaluckyblock.keep_inv").withColor(0x3A2A10), Component.literal("<<<<<<<<<").withColor(0x3A2A10),
                 Component.translatable(d.optKeep ? "sign.justaluckyblock.on" : "sign.justaluckyblock.off").withColor(d.optKeep ? 0x2E8B2E : 0xB02020));
+    }
+
+    private static final int[] PCOL = {0, 0xB02E26, 0xFED83D, 0x80C71F, 0x3AB3DA, 0x8932B8, 0xF9801D, 0x169C9C, 0xF38BAA};
+
+    /** Carteles de los botones de jugadores: el elegido en verde con "✔ elegido"; los demás con su color y la flecha. */
+    private static void playerSigns(ServerLevel l, int sel) {
+        for (int x = -16; x <= 16; x++)
+            for (int z = -16; z <= 16; z++)
+                for (int y = Y; y <= Y + 8; y++) {
+                    BlockPos at = new BlockPos(x, y, z);
+                    if (!(l.getBlockEntity(at) instanceof SignBlockEntity s)) continue;
+                    if (!(s.getFrontText().getMessage(1, false).getContents() instanceof net.minecraft.network.chat.contents.TranslatableContents tc)) continue;
+                    int k;
+                    if (tc.getKey().equals("sign.justaluckyblock.player1")) k = 1;
+                    else if (tc.getKey().equals("sign.justaluckyblock.players") && tc.getArgs().length > 0) {
+                        try { k = Integer.parseInt(String.valueOf(tc.getArgs()[0] instanceof Component c ? c.getString() : tc.getArgs()[0])); }
+                        catch (NumberFormatException ex) { continue; }
+                    } else continue;
+                    boolean on = k == sel;
+                    Component label = (k == 1 ? Component.translatable("sign.justaluckyblock.player1") : Component.translatable("sign.justaluckyblock.players", k))
+                            .withColor(on ? 0x2E8B2E : PCOL[Math.min(8, Math.max(1, k))]);
+                    Component mark = on ? Component.translatable("sign.justaluckyblock.selected").withColor(0x2E8B2E) : Component.literal("▼").withColor(0xFFFFFF);
+                    s.setText(s.getFrontText().setMessage(0, Component.empty()).setMessage(1, label).setMessage(2, mark).setMessage(3, Component.empty())
+                            .setHasGlowingText(true), true);
+                    s.setWaxed(true);
+                    s.setChanged();
+                    l.sendBlockUpdated(at, s.getBlockState(), s.getBlockState(), 3);
+                }
     }
 
     private static void optSign(ServerLevel l, BlockPos at, Component a, Component b, Component c) {

@@ -40,6 +40,7 @@ public final class LuckyWorld {
         if (!(e.getLevel() instanceof ServerLevel l) || l.dimension() != Level.OVERWORLD) return;
         if (!(l.getChunkSource().getGenerator() instanceof FlatLevelSource f) || !f.settings().getBiome().is(BIOME)) return;
         LuckyLobby.build(l);
+        LuckyArena.ensureRoom(l);   // la sala de preparación está ahí desde el principio
         e.setCanceled(true);
         JustALuckyBlock.LOG.info("Lucky Islands: lobby creado");
     }

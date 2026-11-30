@@ -1,3 +1,4 @@
+import os
 import struct, zlib, gzip, io
 # ---- NBT mínimo (lectura/escritura) ----
 class R:
@@ -57,6 +58,7 @@ def wpay(v):
 def write(v): return struct.pack(">b",10)+wstr("")+wpay(v)
 # ---- región ----
 def chunk(path,cx,cz):
+    if not os.path.exists(path): return None
     f=open(path,"rb").read(); i=4*((cx&31)+(cz&31)*32)
     off=int.from_bytes(f[i:i+3],"big")*4096
     if off==0: return None
@@ -70,10 +72,16 @@ def blocks(world, x0,x1,y0,y1,z0,z1):
             c=chunk("%s/region/r.%d.%d.mca"%(world,cx>>5,cz>>5),cx,cz)
             if c is None: continue
             d=c[1]
-            for sec in d["sections"][1][1][1]:
+            old="Level" in d   # formato viejo (1.17 y antes): Level/Sections con Palette y BlockStates
+            if old: d=d["Level"][1][1]
+            for sec in (d["Sections"] if old else d["sections"])[1][1][1]:
                 sd=sec[1]; sy=sd["Y"][1][1]
-                if "block_states" not in sd: continue
-                bs=py(sd["block_states"][1]); pal=bs["palette"]; data=bs.get("data")
+                if old:
+                    if "Palette" not in sd: continue
+                    pal=py(sd["Palette"][1]); data=py(sd["BlockStates"][1]) if "BlockStates" in sd else None
+                else:
+                    if "block_states" not in sd: continue
+                    bs=py(sd["block_states"][1]); pal=bs["palette"]; data=bs.get("data")
                 bits=max(4,(len(pal)-1).bit_length()); per=64//bits
                 for idx in range(4096):
                     if data is None: pi=0
@@ -83,7 +91,7 @@ def blocks(world, x0,x1,y0,y1,z0,z1):
                     x=cx*16+lx; z=cz*16+lz; y=sy*16+ly
                     if not(x0<=x<=x1 and y0<=y<=y1 and z0<=z<=z1): continue
                     e=pal[pi]; out[(x,y,z)]=(e["Name"],e.get("Properties",{}))
-            for be in d.get("block_entities",(9,("list",(10,[]))))[1][1][1]:
+            for be in d.get("TileEntities" if old else "block_entities",(9,("list",(10,[]))))[1][1][1]:
                 b=be[1]; x,y,z=b["x"][1][1],b["y"][1][1],b["z"][1][1]
                 if x0<=x<=x1 and y0<=y<=y1 and z0<=z<=z1: bes.append(be)
     return out,bes

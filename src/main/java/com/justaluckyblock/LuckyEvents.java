@@ -112,7 +112,63 @@ public final class LuckyEvents {
             new Ev("elytra", 3, LuckyEvents::elytra),
             new Ev("totem", 2, LuckyEvents::totem),
             new Ev("feast", 3, LuckyEvents::feast),
-            new Ev("chickens", 2, LuckyEvents::chickens));
+            new Ev("chickens", 2, LuckyEvents::chickens),
+            // con los mods de la instancia (si no están, sale otro premio)
+            new Ev("arsenal", 5, c -> modGift(c, LuckyMods.arsenal(LuckyEvents.RJ))),
+            new Ev("ammo_crate", 3, LuckyEvents::ammoCrate),
+            new Ev("relic", 4, c -> modGift(c, LuckyMods.relic(c.l, c.pl, LuckyEvents.RJ))),
+            new Ev("turret", 2, c -> modGift(c, LuckyMods.turret(LuckyEvents.RJ))),
+            new Ev("potions", 4, c -> modGift(c, LuckyMods.potions(c.l, c.pl, LuckyEvents.RJ))),
+            new Ev("spawn_eggs", 3, c -> modGift(c, LuckyMods.eggs(LuckyEvents.RJ, false))),
+            new Ev("boss_egg", 1, c -> modGift(c, LuckyMods.eggs(LuckyEvents.RJ, true))),
+            // caos y nostalgia
+            new Ev("structure", 3, c -> LuckyChaos.structure(c.l, c.p, c.pl)),
+            new Ev("wishing_well", 4, c -> LuckyChaos.wishingWell(c.l, c.p, c.pl)),
+            new Ev("trader", 3, c -> LuckyChaos.trader(c.l, c.p, c.pl)),
+            new Ev("jeb_sheep", 3, c -> LuckyChaos.jebSheep(c.l, c.p, c.pl)),
+            new Ev("dinnerbone", 2, c -> LuckyChaos.dinnerbone(c.l, c.p, c.pl)),
+            new Ev("weird_swarm", 3, c -> LuckyChaos.weirdSwarm(c.l, c.p, c.pl)),
+            new Ev("lucky_sword", 2, c -> LuckyChaos.luckySword(c.l, c.p, c.pl)),
+            new Ev("pig_ride", 2, c -> LuckyChaos.pigRide(c.l, c.p, c.pl)),
+            new Ev("jukebox", 2, c -> LuckyChaos.jukebox(c.l, c.p, c.pl)),
+            new Ev("lucky_tower", 3, c -> LuckyChaos.luckyTower(c.l, c.p, c.pl)),
+            new Ev("midas", 2, c -> LuckyChaos.midas(c.l, c.p, c.pl)),
+            new Ev("rainbow_road", 2, c -> LuckyChaos.rainbowRoad(c.l, c.p, c.pl)),
+            new Ev("pinata", 3, c -> LuckyChaos.pinata(c.l, c.p, c.pl)),
+            new Ev("potato_rain", 2, c -> LuckyChaos.potatoRain(c.l, c.p, c.pl)),
+            new Ev("cake_party", 2, c -> LuckyChaos.cakeParty(c.l, c.p, c.pl)),
+            new Ev("flying_pigs", 2, c -> LuckyChaos.flyingPigs(c.l, c.p, c.pl)),
+            new Ev("golden_rain", 3, c -> LuckyChaos.goldenRain(c.l, c.p, c.pl)),
+            new Ev("beacon", 2, c -> LuckyChaos.beacon(c.l, c.p, c.pl)),
+            new Ev("lucky_rain", 3, c -> LuckyChaos.luckyRain(c.l, c.p, c.pl)),
+            new Ev("funny_item", 7, c -> LuckyFun.funnyItem(c.l, c.p, c.pl)),
+            new Ev("knockback_stick", 4, c -> LuckyFun.knockbackStickEvent(c.l, c.p, c.pl)),
+            new Ev("modded_pets", 3, c -> LuckyFun.moddedPets(c.l, c.p, c.pl)),
+            new Ev("modded_rain", 3, c -> LuckyFun.moddedRain(c.l, c.p, c.pl)),
+            new Ev("rodeo", 3, c -> LuckyFun.rodeo(c.l, c.p, c.pl)),
+            new Ev("mob_party", 2, c -> LuckyFun.mobParty(c.l, c.p, c.pl)));
+
+    private static final java.util.Random RJ = new java.util.Random();
+
+    /** Suelta los premios uno a uno; si el mod no está (lista vacía), da ítems de la suerte. */
+    private static void modGift(Ctx c, List<ItemStack> gifts) {
+        if (gifts.isEmpty()) { items(c); return; }
+        for (int i = 0; i < gifts.size(); i++) {
+            ItemStack st = gifts.get(i);
+            later(1 + i * 4, () -> pop(c.l, c.c(), st));
+        }
+        c.l.sendParticles(ParticleTypes.TOTEM_OF_UNDYING, c.c().x, c.c().y + 0.5, c.c().z, 20, 0.4, 0.5, 0.4, 0.2);
+    }
+
+    /** Cofre de munición: balas y cajas para las armas que lleva el jugador. */
+    private static void ammoCrate(Ctx c) {
+        List<ItemStack> ammo = LuckyMods.ammoFor(c.pl, RJ);
+        if (ammo.isEmpty()) { items(c); return; }
+        c.l.setBlock(c.p, Blocks.CHEST.defaultBlockState(), 3);
+        if (c.l.getBlockEntity(c.p) instanceof ChestBlockEntity ch)
+            for (int i = 0; i < ammo.size() && i < 27; i++) ch.setItem(i, ammo.get(i));
+        c.l.sendParticles(ParticleTypes.TOTEM_OF_UNDYING, c.c().x, c.c().y + 0.5, c.c().z, 20, 0.4, 0.5, 0.4, 0.2);
+    }
 
     private static final List<Ev> BAD = List.of(
             new Ev("junk", 22, LuckyEvents::junk),
@@ -138,7 +194,53 @@ public final class LuckyEvents {
             new Ev("phantoms", 3, LuckyEvents::phantoms),
             new Ev("bees", 3, LuckyEvents::bees),
             new Ev("darkness", 3, LuckyEvents::darkness),
-            new Ev("tick_rush", 1, LuckyEvents::tickRush));
+            new Ev("tick_rush", 1, LuckyEvents::tickRush),
+            // caos y nostalgia
+            new Ev("structure", 3, c -> LuckyChaos.structure(c.l, c.p, c.pl)),
+            new Ev("giants", 3, c -> LuckyChaos.giants(c.l, c.p, c.pl)),
+            new Ev("giant_mobs", 3, c -> LuckyChaos.giantMobs(c.l, c.p, c.pl)),
+            new Ev("tiny_army", 2, c -> LuckyChaos.tinyArmy(c.l, c.p, c.pl)),
+            new Ev("illagers", 3, c -> LuckyChaos.illagers(c.l, c.p, c.pl)),
+            new Ev("obsidian_maze", 3, c -> LuckyChaos.obsidianMaze(c.l, c.p, c.pl)),
+            new Ev("herobrine", 2, c -> LuckyChaos.herobrine(c.l, c.p, c.pl)),
+            new Ev("killer_bunny", 2, c -> LuckyChaos.killerBunny(c.l, c.p, c.pl)),
+            new Ev("chicken_jockeys", 2, c -> LuckyChaos.chickenJockeys(c.l, c.p, c.pl)),
+            new Ev("pumpkin_head", 2, c -> LuckyChaos.pumpkinHead(c.l, c.p, c.pl)),
+            new Ev("fake_diamonds", 2, c -> LuckyChaos.fakeDiamonds(c.l, c.p, c.pl)),
+            new Ev("arrow_rain", 2, c -> LuckyChaos.arrowRain(c.l, c.p, c.pl)),
+            new Ev("random_tp", 2, c -> LuckyChaos.randomTp(c.l, c.p, c.pl)),
+            new Ev("creeper_hiss", 2, c -> LuckyChaos.creeperHiss(c.l, c.p, c.pl)),
+            new Ev("sky_drop", 3, c -> LuckyChaos.skyDrop(c.l, c.p, c.pl)),
+            new Ev("slime_party", 2, c -> LuckyChaos.slimeParty(c.l, c.p, c.pl)),
+            new Ev("hot_potato", 3, c -> LuckyChaos.hotPotato(c.l, c.p, c.pl)),
+            new Ev("swap", 2, c -> LuckyChaos.swap(c.l, c.p, c.pl)),
+            new Ev("shuffle", 2, c -> LuckyChaos.shuffle(c.l, c.p, c.pl)),
+            new Ev("ghasts", 2, c -> LuckyChaos.ghasts(c.l, c.p, c.pl)),
+            new Ev("wall", 2, c -> LuckyChaos.wall(c.l, c.p, c.pl)),
+            new Ev("nether_portal", 1, c -> LuckyChaos.netherPortal(c.l, c.p, c.pl)),
+            new Ev("zombie_apocalypse", 3, c -> LuckyChaos.zombieApocalypse(c.l, c.p, c.pl)),
+            new Ev("evoker_fangs", 3, c -> LuckyChaos.evokerFangs(c.l, c.p, c.pl)),
+            new Ev("levitation", 2, c -> LuckyChaos.levitation(c.l, c.p, c.pl)),
+            new Ev("end_crystals", 2, c -> LuckyChaos.endCrystals(c.l, c.p, c.pl)),
+            new Ev("vex_swarm", 2, c -> LuckyChaos.vexSwarm(c.l, c.p, c.pl)),
+            new Ev("warden", 1, c -> LuckyChaos.warden(c.l, c.p, c.pl)),
+            new Ev("egg_storm", 2, c -> LuckyChaos.eggStorm(c.l, c.p, c.pl)),
+            new Ev("hunger", 3, c -> LuckyFun.hunger(c.l, c.p, c.pl)),
+            new Ev("hot_floor", 3, c -> LuckyFun.hotFloor(c.l, c.p, c.pl)),
+            new Ev("thief", 3, c -> LuckyFun.thief(c.l, c.p, c.pl)),
+            new Ev("acid_rain", 3, c -> LuckyFun.acidRain(c.l, c.p, c.pl)),
+            new Ev("butterfingers", 3, c -> LuckyFun.butterfingers(c.l, c.p, c.pl)),
+            new Ev("mob_tower", 3, c -> LuckyFun.mobTower(c.l, c.p, c.pl)),
+            new Ev("invisible_creepers", 2, c -> LuckyFun.invisibleCreepers(c.l, c.p, c.pl)),
+            new Ev("anvil_hat", 3, c -> LuckyFun.anvilHat(c.l, c.p, c.pl)),
+            new Ev("brutes", 2, c -> LuckyFun.brutes(c.l, c.p, c.pl)),
+            new Ev("angry_endermen", 2, c -> LuckyFun.angryEndermen(c.l, c.p, c.pl)),
+            new Ev("sheep_bombs", 3, c -> LuckyFun.sheepBombs(c.l, c.p, c.pl)),
+            new Ev("parkour_room", 4, c -> { if (!LuckyMinigames.parkour(c.l, c.pl)) LuckyChaos.obsidianMaze(c.l, c.p, c.pl); }),
+            new Ev("dropper", 4, c -> { if (!LuckyMinigames.dropper(c.l, c.pl)) LuckyChaos.skyDrop(c.l, c.p, c.pl); }),
+            new Ev("modded_monsters", 3, c -> LuckyFun.moddedMonsters(c.l, c.p, c.pl)),
+            new Ev("modded_giant", 2, c -> LuckyFun.moddedGiant(c.l, c.p, c.pl)),
+            new Ev("transmute", 2, c -> LuckyFun.transmute(c.l, c.p, c.pl)));
 
     /** true mientras el servidor va a 500 ticks/s: el siguiente lucky block roto lo devuelve a 20. */
     private static boolean fastTick;
@@ -148,9 +250,8 @@ public final class LuckyEvents {
         if (fastTick) {
             fastTick = false;
             l.getServer().tickRateManager().setTickRate(20f);
-            l.getServer().getPlayerList().broadcastSystemMessage(Component.translatable("msg.justaluckyblock.tick_normal").withColor(0x55FFFF), false);
         }
-        if (LuckyGame.racing() && R.nextInt(100) == 0) {   // ¡estrella!
+        if (LuckyGame.racing() && R.nextInt(150) == 0) {   // ¡estrella! (muy rara)
             LuckyGame.star(pl, "lucky");
             l.sendParticles(ParticleTypes.TOTEM_OF_UNDYING, p.getX() + 0.5, p.getY() + 0.5, p.getZ() + 0.5, 40, 0.4, 0.6, 0.4, 0.3);
             return;
@@ -160,10 +261,8 @@ public final class LuckyEvents {
         while (ev.id.equals("crumble") && roofed(l, pl)) ev = pick(BAD);   // nunca dentro de un túnel
         while (wasFast && ev.id.equals("tick_rush")) ev = pick(BAD);
         Ctx c = new Ctx(l, p, pl);
-        l.sendParticles(lucky ? ParticleTypes.HAPPY_VILLAGER : ParticleTypes.ANGRY_VILLAGER, c.c().x, c.c().y, c.c().z, 12, 0.4, 0.4, 0.4, 0.1);
-        l.playSound(null, p, lucky ? SoundEvents.PLAYER_LEVELUP : SoundEvents.WITCH_CELEBRATE, SoundSource.BLOCKS, 1f, lucky ? 1.4f : 0.9f);
-        pl.displayClientMessage(Component.translatable(lucky ? "msg.justaluckyblock.lucky" : "msg.justaluckyblock.unlucky",
-                Component.translatable("event.justaluckyblock." + ev.id)).withColor(lucky ? 0x55FF55 : 0xFF5555), true);
+        // sin textos ni pistas: siempre el mismo sonido y que pase lo que tenga que pasar
+        l.playSound(null, p, SoundEvents.PLAYER_LEVELUP, SoundSource.BLOCKS, 1f, 1.4f);
         ev.run.accept(c);
     }
 
@@ -608,7 +707,6 @@ public final class LuckyEvents {
         m.addEffect(new MobEffectInstance(net.minecraft.world.effect.MobEffects.MOVEMENT_SPEED, -1, title.equals("swift") ? 2 : 1));
         m.addEffect(new MobEffectInstance(net.minecraft.world.effect.MobEffects.DAMAGE_BOOST, -1, 1));
         m.addEffect(new MobEffectInstance(net.minecraft.world.effect.MobEffects.FIRE_RESISTANCE, -1, 0));
-        if (title.equals("shadow")) m.addEffect(new MobEffectInstance(net.minecraft.world.effect.MobEffects.INVISIBILITY, -1, 0));
         if (title.equals("berserk")) m.addEffect(new MobEffectInstance(net.minecraft.world.effect.MobEffects.DAMAGE_RESISTANCE, -1, 1));
         Item[][] armor = {{Items.IRON_HELMET, Items.DIAMOND_HELMET, Items.NETHERITE_HELMET}, {Items.IRON_CHESTPLATE, Items.DIAMOND_CHESTPLATE, Items.NETHERITE_CHESTPLATE},
                 {Items.IRON_LEGGINGS, Items.DIAMOND_LEGGINGS, Items.NETHERITE_LEGGINGS}, {Items.IRON_BOOTS, Items.DIAMOND_BOOTS, Items.NETHERITE_BOOTS}};
@@ -630,8 +728,16 @@ public final class LuckyEvents {
         c.l.addFreshEntity(m);
         c.l.sendParticles(ParticleTypes.SOUL_FIRE_FLAME, m.getX(), m.getY() + 1, m.getZ(), 30, 0.4, 0.8, 0.4, 0.05);
         if (leader || BOSSES.size() < 12) {
-            var bar = new net.minecraft.server.level.ServerBossEvent(name, leader ? net.minecraft.world.BossEvent.BossBarColor.YELLOW
-                    : net.minecraft.world.BossEvent.BossBarColor.RED, net.minecraft.world.BossEvent.BossBarOverlay.NOTCHED_10);
+            var col = switch (title) {   // cada tipo con su color, barra lisa (sin muescas)
+                case "swift" -> net.minecraft.world.BossEvent.BossBarColor.YELLOW;
+                case "giant" -> net.minecraft.world.BossEvent.BossBarColor.PINK;
+                case "berserk" -> net.minecraft.world.BossEvent.BossBarColor.RED;
+                case "shadow" -> net.minecraft.world.BossEvent.BossBarColor.PURPLE;
+                case "iron" -> net.minecraft.world.BossEvent.BossBarColor.BLUE;
+                default -> net.minecraft.world.BossEvent.BossBarColor.GREEN;
+            };
+            var bar = new net.minecraft.server.level.ServerBossEvent(name, col, net.minecraft.world.BossEvent.BossBarOverlay.PROGRESS);
+            bar.setProgress(1f);
             bar.addPlayer(c.pl);
             BOSSES.add(new Boss(m, bar, c.pl.getUUID()));
         }
@@ -735,6 +841,9 @@ public final class LuckyEvents {
     }
 
     // ---------- ítems y encantamientos ----------
+    /** Un ítem de la suerte (para la fuente de los deseos). */
+    static ItemStack luckyItem(ServerLevel l) { return luckyStack(l, LuckyPool.lucky()); }
+
     private static ItemStack luckyStack(ServerLevel l, List<Item> from) {
         if (from.isEmpty()) return new ItemStack(Items.STICK);
         Item it = from.get(R.nextInt(from.size()));
@@ -869,8 +978,10 @@ public final class LuckyEvents {
             tick();
             if (now % 10 == 0 && !BOSSES.isEmpty()) bossTick(null);
             LuckyRace.tick(e.getServer());
-            if (now % 10 == 5) LuckyRace.checkPlayers(e.getServer());
+            LuckyRace.checkPlayers(e.getServer());
             LuckyGame.tick(e.getServer());
+            LuckyChaos.tick(e.getServer());
+            LuckyMinigames.tick(e.getServer());
         }
 
         @SubscribeEvent
@@ -885,7 +996,8 @@ public final class LuckyEvents {
 
         @SubscribeEvent
         public void onDeath(net.neoforged.neoforge.event.entity.living.LivingDeathEvent e) {
-            if (e.getEntity() instanceof ServerPlayer p) LuckyGame.onDeath(p);
+            if (e.getEntity() instanceof ServerPlayer p) { LuckyGame.onDeath(p); LuckyChaos.onDeath(p); }
+            LuckyChaos.onEntityDeath(e.getEntity());
         }
 
         @SubscribeEvent
@@ -895,6 +1007,7 @@ public final class LuckyEvents {
 
         @SubscribeEvent
         public void onHurt(net.neoforged.neoforge.event.entity.living.LivingIncomingDamageEvent e) {
+            if (e.getEntity() instanceof ServerPlayer sp && LuckyMinigames.onDamage(sp, e.getSource())) { e.setCanceled(true); return; }
             if (LuckyGame.blockPvp(e.getEntity(), e.getSource())) e.setCanceled(true);
         }
 
@@ -902,30 +1015,60 @@ public final class LuckyEvents {
         public void onStart(ServerStartingEvent e) {
             TASKS.clear();
             BOSSES.clear();
+            LuckyChaos.clear();
+            LuckyMinigames.clear();
             fastTick = false;
             LuckyPool.load();
         }
 
-        /** El lobby no se puede romper (salvo en creativo) ni lo destruyen las explosiones. */
+        /** Lobby y sala de preparación protegidos: no se rompen ni se colocan bloques (salvo en creativo) y no les afectan las explosiones. */
+        static boolean protectedArea(BlockPos p) { return LuckyLobby.inside(p) || LuckyArena.inRoom(p); }
+
         @SubscribeEvent
         public void onBreak(net.neoforged.neoforge.event.level.BlockEvent.BreakEvent e) {
             if (e.getLevel() instanceof ServerLevel l && l.dimension() == net.minecraft.world.level.Level.OVERWORLD
-                    && LuckyLobby.inside(e.getPos()) && !e.getPlayer().isCreative()) e.setCanceled(true);
+                    && protectedArea(e.getPos()) && !e.getPlayer().isCreative()) e.setCanceled(true);
+            else if (!e.getPlayer().isCreative() && (LuckyChaos.locked(e.getPlayer()) || LuckyMinigames.locked(e.getPlayer()))) e.setCanceled(true);   // laberinto o minijuego
+        }
+
+        @SubscribeEvent
+        public void onPlace(net.neoforged.neoforge.event.level.BlockEvent.EntityPlaceEvent e) {
+            if (e.getLevel() instanceof ServerLevel l && l.dimension() == net.minecraft.world.level.Level.OVERWORLD && protectedArea(e.getPos())
+                    && !(e.getEntity() instanceof net.minecraft.world.entity.player.Player pl && pl.isCreative())) e.setCanceled(true);
+            else if (e.getEntity() instanceof net.minecraft.world.entity.player.Player pl && !pl.isCreative() && (LuckyChaos.locked(pl) || LuckyMinigames.locked(pl))) e.setCanceled(true);
+        }
+
+        /** Los yunques del lobby y de la sala nunca se gastan. */
+        @SubscribeEvent
+        public void onAnvil(net.neoforged.neoforge.event.entity.player.AnvilRepairEvent e) {
+            if (e.getEntity().level() instanceof ServerLevel l && LuckyWorld.is(l)
+                    && (protectedArea(e.getEntity().blockPosition()))) e.setBreakChance(0f);
         }
 
         @SubscribeEvent
         public void onExplode(net.neoforged.neoforge.event.level.ExplosionEvent.Detonate e) {
-            if (e.getLevel().dimension() == net.minecraft.world.level.Level.OVERWORLD) e.getAffectedBlocks().removeIf(LuckyLobby::inside);
+            if (e.getLevel().dimension() == net.minecraft.world.level.Level.OVERWORLD) e.getAffectedBlocks().removeIf(Hooks::protectedArea);
         }
 
         @SubscribeEvent
         public void onTags(TagsUpdatedEvent e) {
             LuckyPool.dirty();
+            LuckyMods.reset();
             hostiles = null;
         }
 
         @SubscribeEvent
         public void onCommands(RegisterCommandsEvent e) {
+            // /lobby: volver al lobby (si había una partida, te rindes)
+            e.getDispatcher().register(Commands.literal("lobby").executes(ctx -> {
+                ServerPlayer p = ctx.getSource().getPlayerOrException();
+                if (!LuckyWorld.is(p.server.overworld())) return 0;
+                LuckyGame.quit(p);
+                p.setGameMode(net.minecraft.world.level.GameType.SURVIVAL);
+                p.setRespawnPosition(net.minecraft.world.level.Level.OVERWORLD, null, 0f, false, false);
+                LuckyLobby.toSpawn(p);
+                return 1;
+            }));
             e.getDispatcher().register(Commands.literal("luckyblock").requires(s -> s.hasPermission(2))
                     .executes(ctx -> {
                         LuckyNet.openFor(ctx.getSource().getPlayerOrException());
@@ -937,7 +1080,7 @@ public final class LuckyEvents {
                                         int a0 = com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(ctx, "x0");
                                         int a1 = com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(ctx, "x1");
                                         try {
-                                            var out = LuckyMap.export(ctx.getSource().getLevel(), a0, a1, -260, 260);
+                                            var out = LuckyMap.export(ctx.getSource().getLevel(), a0, a1, -400, 400);
                                             ctx.getSource().sendSuccess(() -> Component.literal(out.toString()), false);
                                         } catch (Exception ex) { ctx.getSource().sendFailure(Component.literal(ex.toString())); }
                                         return 1;
@@ -957,13 +1100,23 @@ public final class LuckyEvents {
                                 ctx.getSource().sendSuccess(() -> Component.translatable(ok ? "msg.justaluckyblock.race_clearing" : "msg.justaluckyblock.race_busy"), false);
                                 return ok ? 1 : 0;
                             }))
+                            // botón de jugadores del lobby: solo marca la cantidad (se genera al pulsar Re-generar)
                             .then(Commands.argument("players", com.mojang.brigadier.arguments.IntegerArgumentType.integer(1, 8)).executes(ctx -> {
+                                int n = com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(ctx, "players");
+                                var d = LuckyRace.Data.get(ctx.getSource().getLevel());
+                                d.optN = n;
+                                d.setDirty();
+                                LuckyLobby.refreshSigns(ctx.getSource().getLevel());
+                                ctx.getSource().getServer().getPlayerList().broadcastSystemMessage(Component.translatable("msg.justaluckyblock.players_selected", n).withColor(0x55FF55), false);
+                                return 1;
+                            }))
+                            .then(Commands.literal("build").then(Commands.argument("players", com.mojang.brigadier.arguments.IntegerArgumentType.integer(1, 8)).executes(ctx -> {
                                 int n = com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(ctx, "players");
                                 boolean ok = LuckyRace.start(ctx.getSource().getLevel(), n);
                                 ctx.getSource().getServer().getPlayerList().broadcastSystemMessage(Component.translatable(
                                         ok ? "msg.justaluckyblock.race_start" : "msg.justaluckyblock.race_busy", n).withColor(0xFFDD55), false);
                                 return ok ? 1 : 0;
-                            })))
+                            }))))
                     .then(Commands.literal("option")
                             .then(Commands.literal("length").then(Commands.argument("blocks", com.mojang.brigadier.arguments.IntegerArgumentType.integer(500, 5000)).executes(ctx -> {
                                 var d = LuckyRace.Data.get(ctx.getSource().getLevel());
@@ -992,7 +1145,8 @@ public final class LuckyEvents {
                             }))
                             .then(Commands.literal("stopgame").executes(ctx -> { LuckyGame.stop(); return 1; })))
                     .then(Commands.literal("arena").executes(ctx -> {
-                        LuckyArena.buildRoom(ctx.getSource().getLevel());
+                        LuckyArena.ensureRoom(ctx.getSource().getLevel());
+                        LuckyArena.refillRoom(ctx.getSource().getLevel());
                         String th = LuckyArena.buildArena(ctx.getSource().getLevel());
                         ctx.getSource().sendSuccess(() -> Component.literal("arena (" + th + "): " + LuckyArena.ARENA.toShortString() + " · sala: " + LuckyArena.ROOM.toShortString()), true);
                         return 1;
@@ -1001,6 +1155,30 @@ public final class LuckyEvents {
                         ctx.getSource().sendSuccess(() -> Component.literal("arena (" + th + ")"), true);
                         return 1;
                     })))
+                    .then(Commands.literal("event").then(Commands.argument("id", com.mojang.brigadier.arguments.StringArgumentType.word())
+                            .suggests((ctx, b) -> net.minecraft.commands.SharedSuggestionProvider.suggest(
+                                    java.util.stream.Stream.concat(GOOD.stream(), BAD.stream()).map(Ev::id).distinct(), b))
+                            .executes(ctx -> {
+                                String id = com.mojang.brigadier.arguments.StringArgumentType.getString(ctx, "id");
+                                Ev ev = java.util.stream.Stream.concat(GOOD.stream(), BAD.stream()).filter(x -> x.id.equals(id)).findFirst().orElse(null);
+                                if (ev == null) return 0;
+                                ServerLevel l = ctx.getSource().getLevel();
+                                ServerPlayer pl = ctx.getSource().getPlayer();
+                                if (pl == null) {   // desde la consola: un jugador falso en la posición de la fuente
+                                    pl = net.neoforged.neoforge.common.util.FakePlayerFactory.getMinecraft(l);
+                                    Vec3 v = ctx.getSource().getPosition();
+                                    pl.moveTo(v.x, v.y, v.z, 0, 0);
+                                }
+                                ev.run.accept(new Ctx(l, pl.blockPosition(), pl));
+                                ctx.getSource().sendSuccess(() -> Component.literal("evento " + id), false);
+                                return 1;
+                            })))
+                    .then(Commands.literal("gifts").executes(ctx -> {
+                        String t = LuckyMods.test(ctx.getSource().getLevel(), ctx.getSource().getPlayer());
+                        JustALuckyBlock.LOG.info("Premios de mods:\n{}", t);
+                        ctx.getSource().sendSuccess(() -> Component.literal(t), false);
+                        return 1;
+                    }))
                     .then(Commands.literal("lobby").executes(ctx -> {
                         LuckyLobby.build(ctx.getSource().getLevel());
                         ctx.getSource().sendSuccess(() -> Component.translatable("msg.justaluckyblock.lobby_built"), true);

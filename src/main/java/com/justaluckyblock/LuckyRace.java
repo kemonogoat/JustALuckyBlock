@@ -75,7 +75,7 @@ import net.minecraft.world.level.saveddata.SavedData;
 public final class LuckyRace {
     private LuckyRace() {}
 
-    public static final int Y = 100, START_X = 44, SLOT = 14, GEN = 8;
+    public static final int Y = 100, START_X = 1500, SLOT = 14, GEN = 12;
     private static final double DS = 0.4;
     static final DyeColor[] COLORS = {DyeColor.RED, DyeColor.YELLOW, DyeColor.LIME, DyeColor.LIGHT_BLUE,
             DyeColor.PURPLE, DyeColor.ORANGE, DyeColor.CYAN, DyeColor.PINK, DyeColor.GREEN, DyeColor.BLUE, DyeColor.MAGENTA, DyeColor.BROWN};
@@ -97,10 +97,12 @@ public final class LuckyRace {
         int n, last, len = 1000, gen = GEN;
         boolean built = true;
         /** opciones elegidas en el lobby: largo, modo carrera, keep inventory */
-        int optLen = 1000;
+        int optLen = 1000, optN;   // optN: jugadores elegidos en el lobby (0 = ninguno aún)
         boolean optRace, optKeep;
         /** Chunks donde hay (o hubo) circuito: al regenerar se barren enteros. */
         final LongOpenHashSet touched = new LongOpenHashSet();
+        /** Lucky blocks de cada carril del circuito actual. */
+        final List<long[]> lucky = new ArrayList<>();
 
         static Data get(ServerLevel l) {
             return l.getDataStorage().computeIfAbsent(new SavedData.Factory<>(Data::new, Data::load, null), "justaluckyblock_race");
@@ -117,7 +119,9 @@ public final class LuckyRace {
             d.optLen = t.contains("optLen") ? t.getInt("optLen") : 1000;
             d.optRace = t.getBoolean("optRace");
             d.optKeep = t.getBoolean("optKeep");
+            d.optN = t.getInt("optN");
             for (long c : t.getLongArray("touched")) d.touched.add(c);
+            for (int k = 0; t.contains("lucky" + k); k++) d.lucky.add(t.getLongArray("lucky" + k));
             return d;
         }
 
@@ -132,7 +136,9 @@ public final class LuckyRace {
             t.putInt("optLen", optLen);
             t.putBoolean("optRace", optRace);
             t.putBoolean("optKeep", optKeep);
+            t.putInt("optN", optN);
             t.putLongArray("touched", touched.toLongArray());
+            for (int k = 0; k < lucky.size(); k++) t.putLongArray("lucky" + k, lucky.get(k));
             return t;
         }
     }
@@ -141,6 +147,8 @@ public final class LuckyRace {
         final LongArrayList pos = new LongArrayList();
         final List<BlockState> st = new ArrayList<>();
         final List<Consumer<ServerLevel>> post = new ArrayList<>();
+        /** Lucky blocks de cada carril (para la estrella de romperlos todos). */
+        final List<long[]> lucky = new ArrayList<>();
 
         void set(int x, int y, int z, BlockState s) {
             pos.add(BlockPos.asLong(x, y, z));
@@ -220,6 +228,7 @@ public final class LuckyRace {
                 if (seen.add(p) && !fin.get(p).isAir()) { all.pos.add(p); all.st.add(fin.get(p)); }
             }
             all.post.addAll(c.post);
+            all.lucky.addAll(c.lucky);
             LongOpenHashSet oldChunks = new LongOpenHashSet();   // por si el mundo no tiene guardados los chunks usados
             if (oldN > 0) {
                 Ops old = course(oldSeed, oldN, oldLen);
@@ -241,6 +250,10 @@ public final class LuckyRace {
         bar = new net.minecraft.server.level.ServerBossEvent(Component.translatable("msg.justaluckyblock.race_bar"),
                 net.minecraft.world.BossEvent.BossBarColor.YELLOW, net.minecraft.world.BossEvent.BossBarOverlay.NOTCHED_20);
         bar.setProgress(0);
+        Data dl = Data.get(l);   // lucky blocks de cada carril (estrella por romperlos todos)
+        dl.lucky.clear();
+        dl.lucky.addAll(ops.lucky);
+        dl.setDirty();
         var by = new Long2ObjectLinkedOpenHashMap<IntArrayList>();
         for (int i = 0; i < ops.pos.size(); i++) {
             long p = ops.pos.getLong(i);
@@ -336,7 +349,19 @@ public final class LuckyRace {
                 boolean wiping = ci < nSweep;
                 float f = wiping ? 0.35f * ci / Math.max(1, nSweep) : 0.35f + 0.65f * done / Math.max(1, newOps);
                 bar.setProgress(Math.min(1f, f));
-                bar.setName(Component.translatable(wiping ? "msg.justaluckyblock.race_wiping" : "msg.justaluckyblock.race_building", (int) (f * 100) + "%"));
+                // barra de colores: morada al borrar; al construir pasa de rojo a naranja, amarillo, verde y azul
+                var col = wiping ? net.minecraft.world.BossEvent.BossBarColor.PURPLE : f < 0.5f ? net.minecraft.world.BossEvent.BossBarColor.RED
+                        : f < 0.7f ? net.minecraft.world.BossEvent.BossBarColor.YELLOW : f < 0.9f ? net.minecraft.world.BossEvent.BossBarColor.GREEN
+                        : net.minecraft.world.BossEvent.BossBarColor.BLUE;
+                bar.setColor(col);
+                int pc = Math.min(100, (int) (f * 100));
+                int[] rgb = {0xFF5555, 0xFFAA00, 0xFFFF55, 0x55FF55, 0x55FFFF, 0x5555FF, 0xFF55FF};
+                net.minecraft.network.chat.MutableComponent pct = Component.literal("");
+                String num = pc + "%";
+                for (int q = 0; q < num.length(); q++)
+                    pct.append(Component.literal(String.valueOf(num.charAt(q))).withColor(rgb[(q + server.getTickCount() / 10) % rgb.length]));
+                bar.setName(Component.translatable(wiping ? "msg.justaluckyblock.race_wiping" : "msg.justaluckyblock.race_building", pct)
+                        .withColor(wiping ? 0xDD88FF : 0xFFD700));
                 for (ServerPlayer p : server.getPlayerList().getPlayers()) bar.addPlayer(p);
             }
             return;
@@ -372,7 +397,7 @@ public final class LuckyRace {
                     for (int dx = 0; dx < 16; dx++) {
                         if (secs[si].getBlockState(dx, y & 15, dz).isAir()) continue;
                         mp.set(x0 + dx, y, z0 + dz);
-                        if (lobbyArea(mp)) continue;
+                        if (lobbyArea(mp) || LuckyArena.inRoom(mp)) continue;
                         jobL.setBlock(mp, air, FLAGS);
                     }
         }
@@ -389,7 +414,7 @@ public final class LuckyRace {
         for (var e : all) {
             if (e instanceof net.minecraft.world.entity.player.Player || lobbyArea(e.blockPosition())) continue;
             if (e.getVehicle() instanceof net.minecraft.world.entity.player.Player || e.getPassengers().stream().anyMatch(q -> q instanceof net.minecraft.world.entity.player.Player)) continue;
-            if (e.getZ() < -2500) continue;   // sala de preparación y arena
+            if (e.getZ() < -2500 || LuckyArena.inRoom(e.blockPosition())) continue;   // sala de preparación y arena
             out.add(e);
         }
         for (var e : out) e.discard();
@@ -419,9 +444,10 @@ public final class LuckyRace {
 
     /** Vuelve a generar el último circuito (mismo nº de jugadores, otra forma). */
     public static Component regen(ServerLevel l) {
-        Data d = Data.get(l);
-        if (d.last <= 0) return Component.translatable("msg.justaluckyblock.race_none");
-        return start(l, d.last) ? Component.translatable("msg.justaluckyblock.race_start", d.last) : Component.translatable("msg.justaluckyblock.race_busy");
+        Data d = Data.get(l);   // con todo lo marcado en el lobby: jugadores, largo y opciones
+        int n = d.optN > 0 ? d.optN : d.last;
+        if (n <= 0) return Component.translatable("msg.justaluckyblock.race_none");
+        return start(l, n) ? Component.translatable("msg.justaluckyblock.race_start", n) : Component.translatable("msg.justaluckyblock.race_busy");
     }
 
     /** Reparte los carriles al azar, lleva a cada jugador al inicio del suyo y hace la cuenta atrás. Solo con el circuito al 100 %. */
@@ -438,32 +464,80 @@ public final class LuckyRace {
         for (int i = 0; i < n; i++) lanes.add(i);
         Collections.shuffle(lanes);
         FINISHED.clear();
-        BlockState gate = Blocks.WHITE_STAINED_GLASS.defaultBlockState();
-        for (BlockPos g : gateWall(n)) if (l.getBlockState(g).isAir()) l.setBlock(g, gate, 3);
+        clearGate(l);   // ya no hay pared de cristal: se quitan las que hayan quedado de antes
+        FROZEN.clear();
         DyeColor[] cols = colorsFor(d.seed, n);
         Map<UUID, DyeColor> laneColor = new HashMap<>();
+        Map<UUID, Integer> laneIdx = new HashMap<>();
         for (int i = 0; i < ps.size(); i++) {
             ServerPlayer p = ps.get(i);
             int lane = lanes.get(i % n);
             laneColor.put(p.getUUID(), cols[lane]);
+            laneIdx.put(p.getUUID(), lane);
             BlockPos sp = laneStart(lane, n);
             p.teleportTo(l, sp.getX() + 0.5, sp.getY(), sp.getZ() + 0.5, -90f, 0f);
+            freeze(p, new net.minecraft.world.phys.Vec3(sp.getX() + 0.5, sp.getY(), sp.getZ() + 0.5));
             p.setRespawnPosition(Level.OVERWORLD, sp, -90f, true, false);
             p.sendSystemMessage(Component.translatable("msg.justaluckyblock.your_lane", lane + 1,
                     Component.translatable("color.minecraft." + cols[lane].getName())).withColor(cols[lane].getTextColor()));
         }
-        LuckyGame.begin(l, ps, laneColor, d.len, d.optKeep, d.optRace);
+        LuckyGame.begin(l, ps, laneColor, laneIdx, d.lucky, d.len, d.optKeep, d.optRace);
         for (int k = 0; k < 10; k++) {   // cuenta atrás desde 10
             int left = 10 - k;
             LuckyEvents.later(20 + k * 20, () -> title(l, Component.literal(String.valueOf(left)).withColor(left <= 3 ? 0xFF5555 : 0xFFDD55),
                     SoundEvents.NOTE_BLOCK_PLING.value(), left <= 3 ? 1.5f : 1f));
         }
         LuckyEvents.later(220, () -> {
-            for (BlockPos g : gateWall(n))
-                if (l.getBlockState(g).is(Blocks.WHITE_STAINED_GLASS)) l.setBlock(g, Blocks.AIR.defaultBlockState(), 3);
+            unfreezeAll(l.getServer());   // ¡0! ya se pueden mover
             title(l, Component.translatable("msg.justaluckyblock.go").withColor(0x55FF55), SoundEvents.NOTE_BLOCK_PLING.value(), 2f);
         });
         return Component.translatable("msg.justaluckyblock.race_go", ps.size());
+    }
+
+    // ---------- salida: quietos durante la cuenta atrás (pueden mirar y saltar, no moverse) ----------
+    private static final Map<UUID, net.minecraft.world.phys.Vec3> FROZEN = new HashMap<>();
+    private static final ResourceLocation FREEZE_ID = JustALuckyBlock.id("start_freeze");
+
+    private static void freeze(ServerPlayer p, net.minecraft.world.phys.Vec3 at) {
+        FROZEN.put(p.getUUID(), at);
+        var a = p.getAttribute(net.minecraft.world.entity.ai.attributes.Attributes.MOVEMENT_SPEED);
+        if (a != null) a.addOrUpdateTransientModifier(new net.minecraft.world.entity.ai.attributes.AttributeModifier(FREEZE_ID, -1.0,
+                net.minecraft.world.entity.ai.attributes.AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL));
+    }
+
+    private static void unfreezeAll(MinecraftServer server) {
+        for (UUID u : FROZEN.keySet()) {
+            ServerPlayer p = server.getPlayerList().getPlayer(u);
+            if (p == null) continue;
+            var a = p.getAttribute(net.minecraft.world.entity.ai.attributes.Attributes.MOVEMENT_SPEED);
+            if (a != null) a.removeModifier(FREEZE_ID);
+        }
+        FROZEN.clear();
+    }
+
+    /** Cada tick: si alguien congelado se desplazó (salto con impulso, empujón…), vuelve a su sitio sin tocar la cámara ni la altura. */
+    private static void holdFrozen(MinecraftServer server) {
+        if (FROZEN.isEmpty()) return;
+        for (var e : FROZEN.entrySet()) {
+            ServerPlayer p = server.getPlayerList().getPlayer(e.getKey());
+            if (p == null) continue;
+            var at = e.getValue();
+            if (Math.abs(p.getX() - at.x) > 0.15 || Math.abs(p.getZ() - at.z) > 0.15) {
+                p.setDeltaMovement(0, p.getDeltaMovement().y, 0);
+                p.teleportTo(at.x, p.getY(), at.z);
+            }
+            p.setSprinting(false);
+        }
+    }
+
+    /** Quita todo el cristal blanco de la salida (de cualquier pared anterior, sea del nº de carriles que sea). */
+    static void clearGate(ServerLevel l) {
+        int z0 = laneStart(0, 8).getZ() - 12, z1 = laneStart(7, 8).getZ() + 12;
+        BlockPos.MutableBlockPos mp = new BlockPos.MutableBlockPos();
+        for (int x = START_X + 4; x <= START_X + 8; x++)
+            for (int z = z0; z <= z1; z++)
+                for (int y = Y - 1; y <= Y + 7; y++)
+                    if (l.getBlockState(mp.set(x, y, z)).is(Blocks.WHITE_STAINED_GLASS)) l.setBlock(mp, Blocks.AIR.defaultBlockState(), 3);
     }
 
     /** Pared de cristal de la salida: de lado a lado (carriles, bordes y el vacío entre ellos) y 2 bloques más por fuera. */
@@ -490,26 +564,43 @@ public final class LuckyRace {
         return s.is(Blocks.LIGHT_WEIGHTED_PRESSURE_PLATE) && (b.is(Blocks.BLACK_CONCRETE) || b.is(Blocks.WHITE_CONCRETE));
     }
 
-    /** Placa de oro sobre cuarzo = checkpoint (reapareces ahí). Placa de oro sobre los cuadros = meta. */
+    private static final Map<UUID, net.minecraft.world.phys.Vec3> LAST_POS = new HashMap<>();
+
+    /**
+     * Placa de oro sobre cuarzo = checkpoint (reapareces ahí). Placa de oro sobre los cuadros = meta: quien la toque va directo
+     * a la sala de preparación. Se mira cada tick y todo el tramo recorrido desde el tick anterior (corriendo no se salta ninguna placa).
+     */
     static void checkPlayers(MinecraftServer server) {
+        holdFrozen(server);
         for (ServerPlayer p : server.getPlayerList().getPlayers()) {
+            net.minecraft.world.phys.Vec3 now = p.position(), prev = LAST_POS.put(p.getUUID(), now);
             if (p.level().dimension() != Level.OVERWORLD || p.isSpectator()) continue;
-            BlockPos at = p.blockPosition();
-            BlockState s = p.level().getBlockState(at);
-            boolean fin = finishPlate(p.level(), at, s);
-            if (s.is(Blocks.LIGHT_WEIGHTED_PRESSURE_PLATE) && !fin) {
-                if (!at.equals(p.getRespawnPosition())) {
-                    p.setRespawnPosition(Level.OVERWORLD, at, p.getYRot(), true, false);
-                    p.displayClientMessage(Component.translatable("msg.justaluckyblock.checkpoint").withColor(0xFFD700), true);
-                    p.playNotifySound(SoundEvents.PLAYER_LEVELUP, SoundSource.MASTER, 1f, 1.6f);
+            if (prev == null || prev.distanceToSqr(now) > 64) prev = now;   // teletransporte: solo donde está
+            int steps = Math.max(1, (int) Math.ceil(prev.distanceTo(now) / 0.3));
+            BlockPos cp = null;
+            boolean fin = false;
+            for (int k = 0; k <= steps && !fin; k++) {
+                BlockPos at = BlockPos.containing(prev.lerp(now, k / (double) steps).add(0, 0.01, 0));
+                BlockState s = p.level().getBlockState(at);
+                if (finishPlate(p.level(), at, s)) fin = true;
+                else if (s.is(Blocks.LIGHT_WEIGHTED_PRESSURE_PLATE)) cp = at;
+            }
+            if (fin) {
+                if (LuckyGame.active()) LuckyGame.onFinish(p);
+                else if (FINISHED.add(p.getUUID())) {
+                    server.getPlayerList().broadcastSystemMessage(Component.translatable("msg.justaluckyblock.finished", p.getDisplayName(), FINISHED.size())
+                            .withColor(0xFFD700), false);
+                    p.playNotifySound(SoundEvents.UI_TOAST_CHALLENGE_COMPLETE, SoundSource.MASTER, 1f, 1f);
                 }
-            } else if (fin && LuckyGame.active()) {
-                LuckyGame.onFinish(p);
-            } else if (fin && FINISHED.add(p.getUUID())) {
-                server.getPlayerList().broadcastSystemMessage(Component.translatable("msg.justaluckyblock.finished", p.getDisplayName(), FINISHED.size())
-                        .withColor(0xFFD700), false);
-                p.playNotifySound(SoundEvents.UI_TOAST_CHALLENGE_COMPLETE, SoundSource.MASTER, 1f, 1f);
-                p.setRespawnPosition(Level.OVERWORLD, null, 0f, false, false);   // la próxima vez, al lobby
+                if (!LuckyArena.inRoom(p.blockPosition())) {   // siempre, esté o no en una partida
+                    if (!LuckyGame.active()) p.setRespawnPosition(Level.OVERWORLD, null, 0f, false, false);
+                    LuckyArena.sendToRoom(p);
+                }
+                LAST_POS.put(p.getUUID(), p.position());
+            } else if (cp != null && !cp.equals(p.getRespawnPosition())) {
+                p.setRespawnPosition(Level.OVERWORLD, cp, p.getYRot(), true, false);
+                p.displayClientMessage(Component.translatable("msg.justaluckyblock.checkpoint").withColor(0xFFD700), true);
+                p.playNotifySound(SoundEvents.PLAYER_LEVELUP, SoundSource.MASTER, 1f, 1.6f);
             }
         }
     }
@@ -544,165 +635,375 @@ public final class LuckyRace {
         return BuiltInRegistries.BLOCK.get(ResourceLocation.withDefaultNamespace(c.getName() + "_" + kind)).defaultBlockState();
     }
 
+    // ---------- trazado: rectas alineadas a los ejes unidas por curvas de 90° ----------
+    /** Tramo de la espina. kind: 0 normal, 1 espiral. */
+    private record Seg(boolean arc, double s0, double len, double x0, double z0, double h0, int turn, double rad, int kind) {}
+
+    private static final class Path {
+        final List<Seg> segs = new ArrayList<>();
+        final List<double[]> helixCenters = new ArrayList<>();
+        double x, z, h, s;
+
+        void straight(double len, int kind) {
+            if (len <= 0) return;
+            segs.add(new Seg(false, s, len, x, z, h, 0, 0, kind));
+            x = half2(x + Math.cos(h) * len);
+            z = half2(z + Math.sin(h) * len);
+            s += len;
+        }
+
+        /** Curva de 90°; antes alarga la recta anterior medio bloque si hace falta para que el centro quede en medio bloque. */
+        void arc(int turn, double rad, int kind) {
+            double[] e = arcEnd(x, z, h, turn, rad);
+            boolean ns = Math.abs(Math.sin(h + turn * Math.PI / 2)) > 0.5;   // nueva dirección N/S: el eje lateral es x
+            double lat = ns ? e[0] : e[1];
+            if (Math.abs(lat - Math.floor(lat) - 0.5) > 0.01 && !segs.isEmpty() && !segs.get(segs.size() - 1).arc()) {
+                Seg last = segs.remove(segs.size() - 1);
+                x = last.x0();
+                z = last.z0();
+                s = last.s0();
+                straight(last.len() + 0.5, last.kind());
+            }
+            double nx = -Math.sin(h) * turn, nz = Math.cos(h) * turn;
+            if (kind == 1) helixCenters.add(new double[]{x + nx * rad, z + nz * rad});
+            segs.add(new Seg(true, s, rad * Math.PI / 2, x, z, h, turn, rad, kind));
+            e = arcEnd(x, z, h, turn, rad);
+            x = e[0];
+            z = e[1];
+            h += turn * Math.PI / 2;
+            s += rad * Math.PI / 2;
+        }
+
+        static double half2(double v) { return Math.round(v * 2) / 2.0; }
+
+        static double[] arcEnd(double x, double z, double h, int turn, double rad) {
+            double nx = -Math.sin(h) * turn, nz = Math.cos(h) * turn, cx = x + nx * rad, cz = z + nz * rad;
+            double h1 = h + turn * Math.PI / 2, mx = -Math.sin(h1) * turn, mz = Math.cos(h1) * turn;
+            return new double[]{half2(cx - mx * rad), half2(cz - mz * rad)};
+        }
+
+        /** Posición y rumbo en s. */
+        void at(double ss, double[] out, int[] hint) {
+            int k = hint[0];
+            while (k < segs.size() - 1 && ss >= segs.get(k).s0() + segs.get(k).len()) k++;
+            hint[0] = k;
+            Seg g = segs.get(k);
+            double u = Mth.clamp(ss - g.s0(), 0, g.len());
+            if (!g.arc()) {
+                out[0] = g.x0() + Math.cos(g.h0()) * u;
+                out[1] = g.z0() + Math.sin(g.h0()) * u;
+                out[2] = g.h0();
+            } else {
+                double nx = -Math.sin(g.h0()) * g.turn(), nz = Math.cos(g.h0()) * g.turn();
+                double cx = g.x0() + nx * g.rad(), cz = g.z0() + nz * g.rad(), hh = g.h0() + g.turn() * u / g.rad();
+                out[0] = cx + Math.sin(hh) * g.turn() * g.rad();
+                out[1] = cz - Math.cos(hh) * g.turn() * g.rad();
+                out[2] = hh;
+            }
+        }
+    }
+
+    /** Intervalo libre de una recta (para cruces y pruebas). */
+    private record Free(double a, double b) {}
+
+    /** Largo libre de la cadena entre s0 y s1 (solo cuenta lo que está dentro de los trozos libres). */
+    private static double freeLen(List<Free> ch, double s0, double s1) {
+        double u = 0;
+        for (Free f : ch) {
+            double a = Math.max(f.a(), s0), b = Math.min(f.b(), s1);
+            if (b > a) u += b - a;
+        }
+        return u;
+    }
+
+    /** Posición s donde, desde s0, se llevan recorridos "len" bloques libres. */
+    private static double freeAt(List<Free> ch, double s0, double len) {
+        double left = len;
+        for (Free f : ch) {
+            double a = Math.max(f.a(), s0);
+            if (f.b() <= a) continue;
+            if (f.b() - a >= left) return a + left;
+            left -= f.b() - a;
+        }
+        return ch.get(ch.size() - 1).b();
+    }
+
+    /**
+     * A dónde va cada carril en un cruce: 0 todo al revés, 1 los extremos se cambian (por encima y por debajo de todos),
+     * 2 todos se corren un sitio y el último cruza a la otra punta, 3 mezcla al azar, 4 parejas vecinas que se cambian.
+     */
+    private static int[] crossPattern(Random r, int n, int type) {
+        int[] d = new int[n];
+        for (int k = 0; k < n; k++) d[k] = k;
+        switch (n == 2 ? 0 : type) {
+            case 0 -> { for (int k = 0; k < n; k++) d[k] = n - 1 - k; }
+            case 1 -> { d[0] = n - 1; d[n - 1] = 0; }
+            case 2 -> {
+                boolean right = r.nextBoolean();
+                for (int k = 0; k < n; k++) d[k] = Math.floorMod(k + (right ? 1 : -1), n);
+            }
+            case 3 -> {
+                do {
+                    for (int k = n - 1; k > 0; k--) { int q = r.nextInt(k + 1), t = d[k]; d[k] = d[q]; d[q] = t; }
+                } while (isIdentity(d));
+            }
+            default -> {
+                int forced = r.nextInt(n - 1);
+                for (int k = 0; k + 1 < n; k++)
+                    if (d[k] == k && d[k + 1] == k + 1 && (r.nextFloat() < 0.8 || k == forced)) { d[k] = k + 1; d[k + 1] = k; }
+            }
+        }
+        return d;
+    }
+
+    private static boolean isIdentity(int[] d) {
+        for (int k = 0; k < d.length; k++) if (d[k] != k) return false;
+        return true;
+    }
+
+    /**
+     * Altura de cada carril durante el cruce: dos carriles cuyos caminos se cortan quedan siempre a 6 o más de distancia.
+     * Se reparten en "pisos" donde nadie se cruza (cada piso, en orden creciente de destino); los que no cruzan a nadie, a 0.
+     */
+    private static int[] crossHeights(int[] dst, int n, int sign) {
+        int[] cls = new int[n];
+        List<Integer> lastDst = new ArrayList<>();
+        for (int k = 0; k < n; k++) {
+            int c = 0;
+            while (c < lastDst.size() && lastDst.get(c) > dst[k]) c++;
+            if (c == lastDst.size()) lastDst.add(dst[k]); else lastDst.set(c, dst[k]);
+            cls[k] = c;
+        }
+        int nc = lastDst.size();
+        int[] h = new int[n];
+        for (int k = 0; k < n; k++) {
+            boolean crosses = false;
+            for (int q = 0; q < n && !crosses; q++) if (q != k && (q < k) != (dst[q] < dst[k])) crosses = true;
+            h[k] = crosses ? (int) Math.round(sign * (cls[k] - (nc - 1) / 2.0) * 6) : 0;
+        }
+        return h;
+    }
+
+    /**
+     * Plan del cruce desde c0: subir/bajar a su altura (solo en trozos libres de recta), cambiar de lado (también por las
+     * curvas) y volver al nivel. Devuelve {subida, lateral, fin de la subida, fin del lateral, fin}, o null si no cabe.
+     */
+    private static double[] crossPlan(List<Free> ch, List<Free> latIv, double c0, int[] dst, int[] hk, int n, double chEnd) {
+        int maxH = 0, maxD = 0;
+        for (int k = 0; k < n; k++) { maxH = Math.max(maxH, Math.abs(hk[k])); maxD = Math.max(maxD, Math.abs(dst[k] - k)); }
+        if (maxH == 0) return null;
+        double up = 4 * maxH + 6, lat = Math.max(60, 1.2 * maxD * SLOT);
+        double sUp = freeAt(ch, c0, up);
+        if (freeLen(ch, c0, sUp) < up - 0.01) return null;
+        double sLat = freeAt(latIv, sUp, lat);
+        if (freeLen(latIv, sUp, sLat) < lat - 0.01) return null;
+        double sEnd = freeAt(ch, sLat, up);
+        if (freeLen(ch, sLat, sEnd) < up - 0.01 || sEnd > chEnd) return null;
+        return new double[]{up, lat, sUp, sLat, sEnd};
+    }
+
     static Ops course(long seed, int n, int trackLen) {
         Random r = new Random(seed);
         double half = (n - 1) * SLOT / 2.0 + 6;
-        // --- variante rara: espiral común que sube y se desenrolla
         boolean helix = trackLen >= 1000 && r.nextFloat() < 0.3;
-        double hR = half + 16, hL = helix ? 2 * 2 * Math.PI * hR : 0, hS = 560, hRise = 32;   // 2 vueltas, 16 de subida por vuelta
         int hDir = r.nextBoolean() ? 1 : -1;
-        double total = trackLen + hL;
-        List<Double> cpl = new ArrayList<>();
-        for (int c = 500; c < trackLen - 150; c += 500) cpl.add(c < hS ? c : c + hL);
-        cps = cpl.stream().mapToDouble(Double::doubleValue).toArray();
+        int rc = (int) Math.ceil(half + 9);   // radio de las curvas: el carril de dentro gira con radio >= 9
+        Path path = new Path();
+        path.x = START_X;
+        path.z = 0.5;   // centro en medio bloque: carriles simétricos
+        path.straight(70 + r.nextInt(31), 0);   // ninguna recta pasa de 100 bloques: siempre se gira
+        double hS = -1, hL = 0, hSide = 0;
+        double plain = 0;   // largo recorrido sin contar la espiral
+        int forceT = 0;
+        while (plain < trackLen - 230) {
+            double before = path.s;
+            if (helix && hS < 0 && plain > 380) {   // espiral cuadrada: 2 vueltas, 4 lados por vuelta, 4 escalones por lado
+                hS = path.s;
+                hSide = 40 + r.nextInt(10);
+                for (int k = 0; k < 8; k++) { path.arc(hDir, rc, 1); path.straight(hSide, 1); }
+                hL = path.s - hS;
+                forceT = -hDir;   // al salir, nunca hacia dentro de la espiral
+                continue;
+            }
+            // desvío al norte o al sur y vuelta al este (x siempre avanza: nunca se pisa)
+            int t = forceT != 0 ? forceT : path.z > 80 ? -1 : path.z < -80 ? 1 : r.nextBoolean() ? 1 : -1;
+            forceT = 0;
+            path.arc(t, rc + r.nextInt(12), 0);
+            path.straight(40 + r.nextInt(61), 0);
+            path.arc(-t, rc + r.nextInt(12), 0);
+            path.straight(70 + r.nextInt(31), 0);
+            plain += path.s - before;
+        }
+        {   // último desvío y la recta final con la meta
+            int t = forceT != 0 ? forceT : path.z > 80 ? -1 : path.z < -80 ? 1 : r.nextBoolean() ? 1 : -1;
+            path.arc(t, rc + r.nextInt(12), 0);
+            path.straight(Mth.clamp(trackLen - plain - 160, 40, 100), 0);
+            path.arc(-t, rc + r.nextInt(12), 0);
+            path.straight(100, 0);
+        }
+        double total = path.s;
         int m = (int) Math.ceil(total / DS) + 1;
         double[] px = new double[m], pz = new double[m], hd = new double[m], base = new double[m];
-
-        // --- espina: giros suaves; recta antes de checkpoints, de la espiral y de la meta
-        double h = 0, target = 0, nextKnot = 80;
+        int[] segOf = new int[m];
+        double[] tmp = new double[3];
+        int[] hint = {0};
         for (int i = 0; i < m; i++) {
-            double s = i * DS;
-            boolean inHelix = helix && s >= hS && s < hS + hL;
-            if (s >= nextKnot) {
-                target = r.nextFloat() < 0.3 ? 0 : Math.toRadians(20 + r.nextInt(36)) * (r.nextBoolean() ? 1 : -1);
-                nextKnot += 140 + r.nextInt(160);
+            path.at(Math.min(i * DS, total), tmp, hint);
+            px[i] = tmp[0];
+            pz[i] = tmp[1];
+            hd[i] = tmp[2];
+            segOf[i] = hint[0];
+        }
+
+        // --- checkpoints: cada ~500 (sin contar la espiral), siempre en una recta normal con 30 de margen a cada lado
+        List<Double> cpl = new ArrayList<>();
+        for (int c = 500; c < trackLen - 150; c += 500) {
+            double want = hS >= 0 && c >= hS ? c + hL : c, best = -1;
+            for (Seg g : path.segs) {
+                if (g.arc() || g.kind() != 0 || g.len() < 70) continue;
+                double lo = g.s0() + 35, hi = g.s0() + g.len() - 35, cand = Mth.clamp(want, lo, hi);
+                if (cand > total - 150) continue;
+                if (best < 0 || Math.abs(cand - want) < Math.abs(best - want)) best = cand;
             }
-            boolean straight = s > total - 260 || (helix && s > hS - 150 && s < hS + hL + 60);
-            for (double cp : cps) if (s > cp - 150 && s < cp + 40) straight = true;
-            if (straight && !inHelix) target = 0;
-            if (inHelix) h += hDir * 4 * Math.PI * DS / hL;
-            else h += Mth.clamp(target - h, -DS / 110, DS / 110);
-            while (helix && s >= hS + hL && Math.abs(h) > Math.PI) h -= hDir * 2 * Math.PI;   // tras las vueltas, el mismo rumbo
-            hd[i] = h;
-            if (i == 0) { px[0] = START_X; pz[0] = 0.5; }   // centro en medio bloque: borde exacto de 1 bloque
-            else { px[i] = px[i - 1] + Math.cos(hd[i - 1]) * DS; pz[i] = pz[i - 1] + Math.sin(hd[i - 1]) * DS; }
+            boolean far = true;
+            for (double q : cpl) if (Math.abs(q - best) < 200) far = false;
+            if (best >= 0 && far) cpl.add(Math.floor(best));
         }
+        cps = cpl.stream().mapToDouble(Double::doubleValue).toArray();
 
-        // --- altura común: nudos cada ~200 (checkpoints = nudos enteros: ahí es plano), pendiente <= 0,12
-        List<Double> ks = new ArrayList<>(List.of(0.0, 70.0));
-        double last = 70;
-        List<Double> anchors = new ArrayList<>();
-        for (double cp : cps) anchors.add(cp);
-        anchors.add(total);
-        for (double a : anchors) {
-            int parts = Math.max(1, (int) Math.round((a - last) / 200));
-            for (int k = 1; k <= parts; k++) ks.add(last + (a - last) * k / parts);
-            last = a;
-        }
-        double[] kh = new double[ks.size()];
-        kh[0] = kh[1] = Y;
-        for (int k = 2; k < ks.size(); k++) {
-            double len = ks.get(k) - ks.get(k - 1), maxD = len * 0.12 / 1.5708;
-            kh[k] = Math.round(Mth.clamp(kh[k - 1] + (r.nextDouble() * 2 - 1) * maxD, 90, 120));
-            if (helix && ks.get(k) > hS - 170 && ks.get(k - 1) < hS + hL + 170) kh[k] = kh[k - 1];   // plano alrededor de la espiral
-        }
-        for (int i = 0, k = 0; i < m; i++) {
-            double s = i * DS;
-            while (k < ks.size() - 2 && ks.get(k + 1) < s) k++;
-            double t = (s - ks.get(k)) / (ks.get(k + 1) - ks.get(k));
-            base[i] = kh[k] + (kh[k + 1] - kh[k]) * (1 - Math.cos(Mth.clamp(t, 0, 1) * Math.PI)) / 2;
-        }
-
-        terraces(base, m);
-        if (helix)   // la espiral sube en rampa continua (sin escalones): cada vuelta queda entera, 16 bloques por encima de la anterior
-            for (int i = 0; i < m; i++) {
-                double s = i * DS;
-                base[i] += hRise * (s < hS ? 0 : s > hS + hL ? 1 : (s - hS) / hL);
+        // --- alturas: escalones solo en rectas (4 bloques por nivel: 3 planos + 1 losa), nunca en curvas
+        List<double[]> stairs = new ArrayList<>();   // {inicio, nivel de partida, cambio}
+        List<Free> free = new ArrayList<>();
+        int cur = Y;
+        for (Seg g : path.segs) {
+            if (g.arc()) continue;
+            if (g.kind() == 1) {   // lado de la espiral: 4 niveles en medio del lado
+                double a0 = g.s0() + g.len() / 2 - 8;
+                stairs.add(new double[]{a0, cur, 4});
+                cur += 4;
+                continue;
             }
+            // trozos de la recta lejos de las curvas y de los checkpoints
+            List<double[]> parts = new ArrayList<>(List.of(new double[]{g.s0() + 8, g.s0() + g.len() - 8}));
+            for (double cp : cps) {
+                List<double[]> nx = new ArrayList<>();
+                for (double[] q : parts) {
+                    if (cp + 30 <= q[0] || cp - 30 >= q[1]) { nx.add(q); continue; }
+                    if (cp - 30 > q[0]) nx.add(new double[]{q[0], cp - 30});
+                    if (cp + 30 < q[1]) nx.add(new double[]{cp + 30, q[1]});
+                }
+                parts = nx;
+            }
+            for (double[] q : parts) q[1] = Math.min(q[1], total - 140);   // la recta final antes de la meta, tranquila
+            for (double[] q : parts) q[0] = Math.max(q[0], 40);   // la salida, tranquila
+            for (double[] q : parts) {
+                double len = q[1] - q[0];
+                if (len < 20) continue;
+                int k = 0;
+                if (r.nextFloat() < 0.35) {
+                    k = r.nextInt(11) - 5;
+                    k = Mth.clamp(cur + k, 92, 122) - cur;
+                    int maxK = (int) ((Math.min(len, 90) - 8) / 4);
+                    k = Mth.clamp(k, -maxK, maxK);
+                }
+                if (k != 0) {   // escalera en un extremo del trozo; el resto queda libre para cruces y pruebas
+                    boolean first = r.nextBoolean();
+                    double a0 = first ? q[0] + 2 : q[1] - 2 - 4 * Math.abs(k);
+                    stairs.add(new double[]{a0, cur, k});
+                    cur += k;
+                    if (first) free.add(new Free(a0 + 4 * Math.abs(k) + 6, q[1]));
+                    else free.add(new Free(q[0], a0 - 6));
+                } else free.add(new Free(q[0], q[1]));
+            }
+        }
+        free.removeIf(f -> f.b() - f.a() < 30);
+        for (int i = 0, si = -1, lv = Y; i < m; i++) {
+            double s = i * DS;
+            while (si + 1 < stairs.size() && s >= stairs.get(si + 1)[0]) { si++; }
+            if (si < 0) { base[i] = Y; continue; }
+            double[] stp = stairs.get(si);
+            int k = (int) stp[2];
+            base[i] = stp[1] + Math.signum(k) * stair(s - stp[0], Math.abs(k));
+        }
 
-        // --- carriles
+        // --- carriles: cruces y pruebas, solo en los trozos libres de las rectas
         double[][] off = new double[n][m], lift = new double[n][m], bump = new double[n][m];
         byte[][] zone = new byte[n][m];
         List<List<int[]>> feats = new ArrayList<>();
         for (int i = 0; i < n; i++) feats.add(new ArrayList<>());
         int[] laneAt = new int[n];
         for (int k = 0; k < n; k++) laneAt[k] = k;
-        double quiet0 = helix ? hS - hR - half - 20 : -1, quiet1 = helix ? hS + hL + hR + half + 20 : -1;   // sin pruebas cerca de la espiral
-
-        double s0 = 60;
-        fillSlots(off, laneAt, n, 0, idx(s0));
-        boolean twist = false;
-        double endAt = total - 120;
         crossAt.clear();
-        while (s0 < endAt - 40) {
-            if (helix && s0 >= quiet0 && s0 < quiet1) {   // tramo tranquilo con la espiral
-                double to = Math.min(quiet1, endAt);
-                fillSlots(off, laneAt, n, idx(s0), Math.min(m - 1, idx(to)));
-                s0 = to;
-                twist = false;
-                continue;
-            }
-            double limit = helix && s0 < quiet0 ? Math.min(endAt, quiet0) : endAt;
-            if (twist && n >= 2 && r.nextFloat() < 0.4) {
-                // gran cruce: cada carril pasa al lado contrario de la pista (el orden se invierte). Unos suben y otros bajan
-                // por escalones a alturas distintas (6 entre cada uno), cruzan por encima/debajo de los demás y vuelven.
-                twist = false;
-                int[] hk = new int[n];
-                int maxH = 0, sg = r.nextBoolean() ? 1 : -1;
-                for (int k = 0; k < n; k++) { hk[k] = (int) Math.round(sg * (k - (n - 1) / 2.0) * 6); maxH = Math.max(maxH, Math.abs(hk[k])); }
-                double up = 4 * maxH + 6, lat = Math.max(120, 1.4 * (n - 1) * SLOT), len = 2 * up + lat;
-                if (s0 + len > limit || nearCheckpoint(s0, s0 + len, 20)) continue;
-                int i0 = idx(s0), i1 = Math.min(m - 1, idx(s0 + len));
-                int[] next = new int[n];
-                for (int k = 0; k < n; k++) {
-                    int a = laneAt[k], hl = hk[k], ah = Math.abs(hl);
-                    double o0 = slotOff(k, n), o1 = slotOff(n - 1 - k, n), sh = Math.signum(hl);
-                    for (int i = i0; i <= i1; i++) {
-                        double u = i * DS - s0;
-                        if (u < up) { lift[a][i] = sh * stair(u, ah); off[a][i] = o0; }
-                        else if (u < up + lat) { lift[a][i] = hl; off[a][i] = o0 + (o1 - o0) * smooth((u - up) / lat); }
-                        else { lift[a][i] = hl - sh * stair(u - up - lat, ah); off[a][i] = o1; }
+        int filled = 0;
+        // cadenas de trozos libres seguidos (sin checkpoint ni espiral entre medio): un cruce puede repartirse entre varias
+        // rectas; en las curvas y escaleras de por medio cada carril se queda plano, a su altura y en su posición
+        List<List<Free>> chains = new ArrayList<>();
+        for (Free f : free) {
+            List<Free> last = chains.isEmpty() ? null : chains.get(chains.size() - 1);
+            double pb = last == null ? 0 : last.get(last.size() - 1).b();
+            boolean barrier = last == null || nearCheckpoint(pb, f.a(), 0) || (hS >= 0 && hS < f.a() && hS + hL > pb);
+            if (barrier) chains.add(new ArrayList<>());
+            chains.get(chains.size() - 1).add(f);
+        }
+        for (List<Free> ch : chains) {
+            // donde se puede cambiar de lado: los trozos libres y las curvas (planas) que hay entre ellos
+            List<Free> latIv = new ArrayList<>(ch);
+            for (Seg g : path.segs)
+                if (g.arc() && g.kind() == 0 && g.s0() >= ch.get(0).a() && g.s0() + g.len() <= ch.get(ch.size() - 1).b())
+                    latIv.add(new Free(g.s0(), g.s0() + g.len()));
+            latIv.sort(Comparator.comparingDouble(Free::a));
+            double chEnd = ch.get(ch.size() - 1).b();
+            int j = 0;
+            double c0 = ch.get(0).a();
+            while (j < ch.size()) {
+                Free f = ch.get(j);
+                if (c0 < f.a()) c0 = f.a();
+                if (c0 > f.b() - 30) { j++; continue; }
+                if (n >= 2 && r.nextFloat() < 0.7) {
+                    int[] dst = crossPattern(r, n, r.nextInt(5));
+                    int[] hk = crossHeights(dst, n, r.nextBoolean() ? 1 : -1);
+                    double[] plan = crossPlan(ch, latIv, c0, dst, hk, n, chEnd);
+                    for (int alt : new int[]{1, 2, 4}) {   // no cabe: extremos, rotación o parejas
+                        if (plan != null) break;
+                        dst = crossPattern(r, n, alt);
+                        hk = crossHeights(dst, n, r.nextBoolean() ? 1 : -1);
+                        plan = crossPlan(ch, latIv, c0, dst, hk, n, chEnd);
                     }
-                    next[n - 1 - k] = a;
-                }
-                System.arraycopy(next, 0, laneAt, 0, n);
-                JustALuckyBlock.LOG.debug("Gran cruce en {}", (int) s0);
-                crossAt.add(s0);
-                s0 += len;
-                continue;
-            }
-            if (twist && n >= 2) {
-                int turns = r.nextFloat() < 0.35 ? 2 : 1;   // 1 = cambian de lado, 2 = espiral completa
-                double len = turns * (190 + r.nextInt(60));   // cruces suaves
-                twist = false;
-                if (s0 + len > limit || nearCheckpoint(s0, s0 + len, 20)) continue;
-                int i0 = idx(s0), i1 = Math.min(m - 1, idx(s0 + len));
-                fillSlots(off, laneAt, n, i0, i1);
-                boolean[] used = new boolean[n];
-                List<Integer> pairs = new ArrayList<>();
-                for (int k = 0; k + 1 < n; k++)
-                    if (!used[k] && !used[k + 1] && r.nextFloat() < 0.8) { used[k] = used[k + 1] = true; pairs.add(k); }
-                if (pairs.isEmpty()) pairs.add(r.nextInt(n - 1));
-                for (int k : pairs) {
-                    int a = laneAt[k], b = laneAt[k + 1];
-                    double dir = r.nextBoolean() ? 1 : -1, mid = (slotOff(k, n) + slotOff(k + 1, n)) / 2, rr = SLOT / 2.0;
-                    for (int i = i0; i <= i1; i++) {
-                        double th = Math.PI * turns * smooth((i * DS - s0) / len);
-                        off[a][i] = mid - rr * Math.cos(th);
-                        lift[a][i] = dir * rr * Math.sin(th);
-                        off[b][i] = mid + rr * Math.cos(th);
-                        lift[b][i] = -dir * rr * Math.sin(th);
+                    if (plan != null) {
+                        double up = plan[0], lat = plan[1], sUp = plan[2], sLat = plan[3], sEnd = plan[4];
+                        int i0 = idx(c0), i1 = Math.min(m - 1, idx(sEnd));
+                        fillSlots(off, laneAt, n, filled, i1);
+                        int[] next = laneAt.clone();
+                        for (int k = 0; k < n; k++) {
+                            int a = laneAt[k], hl = hk[k], ah = Math.abs(hl), dest = dst[k];
+                            double o0 = slotOff(k, n), o1 = slotOff(dest, n), sh = Math.signum(hl);
+                            for (int i = i0; i <= i1; i++) {
+                                double ss = i * DS;
+                                if (ss < sUp) { lift[a][i] = sh * stair(freeLen(ch, c0, ss), ah); off[a][i] = o0; }
+                                else if (ss < sLat) { lift[a][i] = hl; off[a][i] = o0 + (o1 - o0) * smooth(freeLen(latIv, sUp, ss) / lat); }
+                                else { lift[a][i] = hl - sh * stair(freeLen(ch, sLat, ss), ah); off[a][i] = o1; }
+                            }
+                            next[dest] = a;
+                        }
+                        System.arraycopy(next, 0, laneAt, 0, n);
+                        crossAt.add(c0);
+                        filled = i1 + 1;
+                        c0 = sEnd + 20;
+                        while (j < ch.size() && ch.get(j).b() < c0) j++;
+                        continue;
                     }
-                    if (turns % 2 == 1) { laneAt[k] = b; laneAt[k + 1] = a; }
                 }
-                s0 += len;
-            } else {
-                double len = Math.min(140 + r.nextInt(90), limit - s0);
-                if (len < 20) {   // tramo corto hasta el límite: cada carril sigue en su sitio (sin esto se juntaban en el centro)
-                    fillSlots(off, laneAt, n, idx(s0), Math.min(m - 1, idx(limit)));
-                    s0 = limit;
-                    continue;
-                }
-                fillSlots(off, laneAt, n, idx(s0), Math.min(m - 1, idx(s0 + len)));
-                for (int ln = 0; ln < n; ln++) gimmicks(r, s0 + 15, s0 + len - 15, base, bump[ln], zone[ln], feats.get(ln), m);
-                s0 += len;
-                twist = r.nextFloat() < 0.85;
+                double len = Math.min(140 + r.nextInt(90), f.b() - c0);
+                fillSlots(off, laneAt, n, filled, Math.min(m - 1, idx(c0 + len)));
+                filled = Math.min(m - 1, idx(c0 + len)) + 1;
+                for (int ln = 0; ln < n; ln++) gimmicks(r, c0 + 5, c0 + len - 5, base, bump[ln], zone[ln], feats.get(ln), m);
+                c0 += len;
             }
         }
-        fillSlots(off, laneAt, n, Math.min(m - 1, idx(s0)), m - 1);
-        for (double cp : cps)   // franja segura de 5 bloques
+        fillSlots(off, laneAt, n, Math.min(filled, m - 1), m - 1);
+        for (double cp : cps)   // franja tranquila de 10 bloques a cada lado del checkpoint
             for (int ln = 0; ln < n; ln++)
-                for (int i = idx(cp - 2.5); i <= idx(cp + 2.5); i++) zone[ln][i] = CHECK;
+                for (int i = Math.max(0, idx(cp - 10.5)); i <= Math.min(m - 1, idx(cp + 10.5)); i++) zone[ln][i] = CHECK;
 
         // --- construir
         Ops ops = new Ops();
@@ -710,35 +1011,36 @@ public final class LuckyRace {
         List<Long2IntOpenHashMap> occ = new ArrayList<>();
         List<int[][]> cands = new ArrayList<>();
         for (int ln = 0; ln < n; ln++) {
-            int[][] cand = new int[5][m];
+            int[][] cand = new int[6][m];
             occ.add(lane(ops, seed, ln, colorsFor(seed, n)[ln], (ln + shift) % THEMES, px, pz, hd, base, off[ln], lift[ln], bump[ln], zone[ln], feats.get(ln), m, cand));
             cands.add(cand);
         }
-        luckies(ops, cands, n, m);
+        luckies(ops, cands, n, m, path.segs);
         int bad = 0;   // comprobación: dos carriles en la misma columna deben estar a 5 o más de altura
         for (int a = 0; a < n; a++)
             for (int b = a + 1; b < n; b++)
                 for (Long2IntMap.Entry e : occ.get(a).long2IntEntrySet()) {
                     int v = occ.get(b).get(e.getLongKey());
-                    if (v != Integer.MIN_VALUE && Math.abs(v - e.getIntValue()) < 5) bad++;
+                    if (v != Integer.MIN_VALUE && Math.abs(v - e.getIntValue()) < 5) {
+                        bad++;
+                    }
                 }
         if (bad > 0) JustALuckyBlock.LOG.warn("Circuito {}: {} columnas con carriles demasiado juntos", seed, bad);
         startArea(ops, n, colorsFor(seed, n));
         finish(ops, px, pz, hd, base, half, m);
-        if (helix) JustALuckyBlock.LOG.info("Circuito {}: con espiral", seed);
-        if (!crossAt.isEmpty()) JustALuckyBlock.LOG.info("Circuito {}: grandes cruces en {}", seed, crossAt);
-        if (helix) {   // torre-faro en el centro de la espiral
-            int ih = idx(hS);
-            double nx = -Math.sin(hd[ih]) * hDir, nz = Math.cos(hd[ih]) * hDir;
-            LuckyScenery.lighthouse(ops, Mth.floor(px[ih] + nx * hR), (int) base[ih] - 14, Mth.floor(pz[ih] + nz * hR), (int) (hRise + 30));
-        }
+        if (hS >= 0) JustALuckyBlock.LOG.info("Circuito {}: con espiral", seed);
+        JustALuckyBlock.LOG.info("Circuito {}: {} cruces en {}, recta más larga {}", seed, crossAt.size(), crossAt.stream().map(Math::round).toList(),
+                (int) path.segs.stream().filter(g -> !g.arc()).mapToDouble(Seg::len).max().orElse(0));
         double[] helixZone = null;   // centro y radio de la espiral: ahí dentro no va decoración grande
-        if (helix) {
-            int ih = idx(hS);
-            double nx = -Math.sin(hd[ih]) * hDir, nz = Math.cos(hd[ih]) * hDir;
-            helixZone = new double[]{px[ih] + nx * hR, pz[ih] + nz * hR, hR + half + 8};
+        if (hS >= 0 && path.helixCenters.size() >= 4) {   // torre-faro en el centro de la espiral cuadrada
+            double hx = 0, hz = 0;
+            for (int k = 0; k < 4; k++) { hx += path.helixCenters.get(k)[0] / 4; hz += path.helixCenters.get(k)[1] / 4; }
+            double dc = Math.hypot(path.helixCenters.get(0)[0] - hx, path.helixCenters.get(0)[1] - hz);
+            LuckyScenery.lighthouse(ops, Mth.floor(hx), (int) base[idx(hS)] - 14, Mth.floor(hz), 32 + 30);
+            helixZone = new double[]{hx, hz, dc + rc + half + 6};
         }
         LuckyScenery.add(ops, r, px, pz, hd, base, m, DS, half, occ, helixZone);
+        JustALuckyBlock.LOG.info("Meta en x={} z={}..{}", Mth.floor(px[m - 1]) + 1, (int) Math.floor(pz[m - 1] - half), (int) Math.floor(pz[m - 1] + half));
         return ops;
     }
 
@@ -792,47 +1094,56 @@ public final class LuckyRace {
     }
 
     /**
-     * Lucky blocks: cada ~20 bloques de la espina, en todos los carriles a la vez y en el mismo índice (así quedan en la misma
-     * línea, de lado a lado, también en curvas y en la espiral). En cada carril se elige, cerca de ese punto, el bloque más
-     * centrado. Si una prueba (hueco, parkour…) lo impide, se pone un poco antes o después. Al final todos los carriles
-     * tienen la misma cantidad.
+     * Lucky blocks cada ~15 bloques. En las rectas, en el mismo punto en todos los carriles (de lado a lado, en línea).
+     * En las curvas, según lo que recorre cada carril: el de dentro lleva menos y el de fuera más, así la densidad es la
+     * misma para todos. En cada punto se elige el bloque más centrado; si una prueba lo impide, un poco antes o después.
      */
-    private static void luckies(Ops ops, List<int[][]> cands, int n, int m) {
-        int step = idx(20), near = idx(2.5), far = idx(9), gap = idx(12);
-        List<List<int[]>> picks = new ArrayList<>();
-        List<IntArrayList> missing = new ArrayList<>();
-        for (int ln = 0; ln < n; ln++) { picks.add(new ArrayList<>()); missing.add(new IntArrayList()); }
-        for (int t = idx(20); t < m - idx(20); t += step)
-            for (int ln = 0; ln < n; ln++) {
-                int j = bestNear(cands.get(ln), t, near, m, picks.get(ln), gap);
-                if (j >= 0) addPick(picks.get(ln), cands.get(ln), j);
-                else missing.get(ln).add(t);
-            }
-        for (int ln = 0; ln < n; ln++)   // los que faltaban: un poco más lejos del punto ideal
-            for (int t : missing.get(ln)) {
-                int j = bestNear(cands.get(ln), t, far, m, picks.get(ln), gap);
-                if (j >= 0) addPick(picks.get(ln), cands.get(ln), j);
-            }
-        int min = Integer.MAX_VALUE;
-        for (List<int[]> p : picks) min = Math.min(min, p.size());
-        double maxGap = 0;
+    private static void luckies(Ops ops, List<int[][]> cands, int n, int m, List<Seg> segs) {
+        final double EVERY = 15;
+        int near = idx(2), far = idx(4.5), gap = idx(8);
         BlockState lb = JustALuckyBlock.LUCKY_BLOCK.get().defaultBlockState();
-        for (List<int[]> p : picks) {
-            while (p.size() > min) {   // igualar: se quita el que está más pegado a sus vecinos
-                int worst = 0, wv = Integer.MAX_VALUE;
-                for (int i = 0; i < p.size(); i++) {
-                    int a = i > 0 ? p.get(i)[0] - p.get(i - 1)[0] : 1_000_000, b = i + 1 < p.size() ? p.get(i + 1)[0] - p.get(i)[0] : 1_000_000;
-                    int v = Math.min(a, b) * 4 + Math.max(Math.min(a, 1_000), Math.min(b, 1_000)) / 8;
-                    if (v < wv) { wv = v; worst = i; }
+        int minC = Integer.MAX_VALUE, maxC = 0;
+        for (int ln = 0; ln < n; ln++) {
+            int[][] c = cands.get(ln);
+            IntArrayList targets = new IntArrayList();
+            for (Seg g : segs) {
+                int i0 = Math.min(m - 1, idx(g.s0())), i1 = Math.min(m - 1, idx(g.s0() + g.len()));
+                if (i1 <= i0) continue;
+                if (!g.arc()) {   // recta: igual en todos los carriles
+                    int k = Math.max(1, (int) Math.round(g.len() / EVERY));
+                    for (int j = 0; j < k; j++) targets.add(idx(g.s0() + (j + 0.5) * g.len() / k));
+                } else {   // curva: por el largo de este carril
+                    double d0 = c[5][i0] / 10.0, L = c[5][i1] / 10.0 - d0;
+                    int k = Math.max(1, (int) Math.round(L / EVERY));
+                    int i = i0;
+                    for (int j = 0; j < k; j++) {
+                        double want = d0 + (j + 0.5) * L / k;
+                        while (i < i1 && c[5][i] / 10.0 < want) i++;
+                        targets.add(i);
+                    }
                 }
-                p.remove(worst);
             }
-            int mg = 0;
-            for (int i = 1; i < p.size(); i++) mg = Math.max(mg, p.get(i)[0] - p.get(i - 1)[0]);
-            maxGap = Math.max(maxGap, mg * DS);
-            for (int[] c : p) ops.set(c[1], c[2] + 1, c[3], lb);   // directamente sobre la pista (sin cruz debajo)
+            List<int[]> picks = new ArrayList<>();
+            IntArrayList missing = new IntArrayList();
+            for (int t : targets) {
+                int j = bestNear(c, t, near, m, picks, gap);
+                if (j >= 0) addPick(picks, c, j); else missing.add(t);
+            }
+            for (int t : missing) {   // los que faltaban: un poco más lejos del punto ideal
+                int j = bestNear(c, t, far, m, picks, gap);
+                if (j >= 0) addPick(picks, c, j);
+            }
+            long[] pos = new long[picks.size()];
+            for (int q = 0; q < picks.size(); q++) {
+                int[] p = picks.get(q);
+                ops.set(p[1], p[2] + 1, p[3], lb);   // directamente sobre la pista (sin cruz debajo)
+                pos[q] = BlockPos.asLong(p[1], p[2] + 1, p[3]);
+            }
+            ops.lucky.add(pos);
+            minC = Math.min(minC, pos.length);
+            maxC = Math.max(maxC, pos.length);
         }
-        JustALuckyBlock.LOG.info("Lucky blocks: {} por carril, hueco máximo {} bloques de espina", min, (int) maxGap);
+        JustALuckyBlock.LOG.info("Lucky blocks: {}-{} por carril", minC, maxC);
     }
 
     /** El sitio más centrado a menos de "w" índices de t (prefiere el más cercano a t), sin quedar pegado a otro lucky block. */
@@ -955,6 +1266,9 @@ public final class LuckyRace {
             Blocks.QUARTZ_BLOCK, Blocks.POLISHED_DEEPSLATE, Blocks.MOSSY_COBBLESTONE, Blocks.PURPUR_BLOCK};
     private static final Block[] CURB_SLAB = {Blocks.SMOOTH_QUARTZ_SLAB, Blocks.STONE_BRICK_SLAB, Blocks.POLISHED_ANDESITE_SLAB,
             Blocks.SMOOTH_SANDSTONE_SLAB, Blocks.QUARTZ_SLAB, Blocks.POLISHED_DEEPSLATE_SLAB, Blocks.MOSSY_COBBLESTONE_SLAB, Blocks.PURPUR_SLAB};
+    /** Bloque de luz que va dentro del borde de cada estilo. */
+    private static final Block[] LIGHT = {Blocks.SEA_LANTERN, Blocks.SEA_LANTERN, Blocks.SEA_LANTERN, Blocks.OCHRE_FROGLIGHT, Blocks.SEA_LANTERN,
+            Blocks.SEA_LANTERN, Blocks.SHROOMLIGHT, Blocks.PEARLESCENT_FROGLIGHT};
     /** 0 farolas, 1 muro de piedra, 2 arbustos, 3 macetas, 4 láminas de cristal, 5 valla con farol de almas, 6 arbolitos, 7 varas del End */
     private static final boolean[] RAIL = {false, true, false, false, true, true, false, false};
 
@@ -1060,6 +1374,7 @@ public final class LuckyRace {
         LongOpenHashSet curbTop = new LongOpenHashSet();   // bordes decorables (x, y, z) (para el patrón simétrico)
         LongOpenHashSet surface = new LongOpenHashSet();   // pista entera (x, y, z), sin losa
         Map<Long, Integer> rail = new LinkedHashMap<>();  // bordes con baranda continua (muro/cristal/valla), clave (x, y, z)
+        Long2IntOpenHashMap curbCol = new Long2IntOpenHashMap();   // todas las columnas de borde (x, z) -> y
         for (int pp = 0; pp < passKey.size(); pp++) {
             long k = passKey.getLong(pp);
             int i = passIdx.getInt(pp), x = BlockPos.getX(k), z = BlockPos.getZ(k);
@@ -1067,8 +1382,9 @@ public final class LuckyRace {
             byte zn = zone[i];
             boolean isCurb = d > 4.51f;
             // inicio y final del carril cortados en recto (sin la punta redondeada)
-            if (i == 0 && (x + 0.5 - cx[0]) * Math.cos(hd[0]) + (z + 0.5 - cz[0]) * Math.sin(hd[0]) < 0) continue;
-            if (i == m - 1 && (x + 0.5 - cx[i]) * Math.cos(hd[i]) + (z + 0.5 - cz[i]) * Math.sin(hd[i]) > 0) continue;
+            // (con margen: la columna justo en el punto final queda entera, no partida por un error de redondeo)
+            if (i == 0 && (x + 0.5 - cx[0]) * Math.cos(hd[0]) + (z + 0.5 - cz[0]) * Math.sin(hd[0]) < -0.25) continue;
+            if (i == m - 1 && (x + 0.5 - cx[i]) * Math.cos(hd[i]) + (z + 0.5 - cz[i]) * Math.sin(hd[i]) > 0.25) continue;
             // bordes rotos cerca de huecos: faltan columnas al azar (nunca el centro) y quedan escombros flotando debajo
             if (edge[i] < 4 && d > 1.5f && hash(seed, x, z) % 100 < (int) ((1 - edge[i] / 4) * 75)) continue;   // borde roto
             int yb = (int) Math.floor(hh[i]);
@@ -1078,6 +1394,7 @@ public final class LuckyRace {
             if (zn == TUNNEL) arch(ops, color, x, yb, z, d, tEdge[i] < 1.6, dist[i]);
             if (isCurb) {
                 ops.set(x, yb, z, curb);
+                curbCol.put(BlockPos.asLong(x, 0, z), yb);
                 if (half) ops.set(x, yb + 1, z, slab);
                 int ct = yb + (half ? 1 : 0);
                 if (hazard(zn)) {   // paredes de cristal: no se puede esquivar
@@ -1092,14 +1409,11 @@ public final class LuckyRace {
                 case ICE -> ((x + z) & 1) == 0 ? Blocks.PACKED_ICE.defaultBlockState() : Blocks.BLUE_ICE.defaultBlockState();
                 case MAGMA -> Blocks.MAGMA_BLOCK.defaultBlockState();
                 case HONEY -> Blocks.HONEY_BLOCK.defaultBlockState();
-                case CHECK -> checkTop;
                 default -> d > 3.5f ? stripe : top;
             };
             ops.set(x, yb, z, s);
             if (half) ops.set(x, yb + 1, z, hazard(zn) ? s : slab);
             else if ((zn == NORMAL || zn == TUNNEL || hazard(zn)) && d <= 3.5f) surface.add(BlockPos.asLong(x, yb, z));
-            if (zn == CHECK && Math.abs(i * DS - nearestCp(i * DS)) < 1.3)   // 3 filas de placas
-                ops.set(x, yb + 1, z, Blocks.LIGHT_WEIGHTED_PRESSURE_PLATE.defaultBlockState());
         }
         rails(ops, theme, color, rail);
         // decoración del borde: patrón fijo y simétrico (a la misma distancia, en los dos lados)
@@ -1120,7 +1434,39 @@ public final class LuckyRace {
                     }
             }
         }
-        for (double cp : cps) torii(ops, cx, cz, hd, hh, idx(cp), m);
+        // luz en el propio borde, cada 8 bloques a los dos lados, allí donde la decoración no trae su farol (túneles, pruebas,
+        // escalones, bordes rotos…) y siempre en los estilos sin farol: de noche todo el carril queda iluminado
+        boolean decoLight = theme == 0 || theme == 1 || theme == 4 || theme == 5 || theme == 7;
+        BlockState light = LIGHT[theme].defaultBlockState();
+        double nextL = 4;
+        for (int i = 0; i < m; i++) {
+            if (dist[i] < nextL) continue;
+            nextL += 8;
+            if (decoLight && (zone[i] == NORMAL || zone[i] == NOLUCKY) && edge[i] > 6 && !halfAt[i]) continue;
+            double nx = -Math.sin(hd[i]), nz = Math.cos(hd[i]);
+            for (int side = -1; side <= 1; side += 2)
+                for (double w : new double[]{5.0, 5.3, 4.8, 5.45}) {
+                    int x = Mth.floor(cx[i] + nx * side * w), z = Mth.floor(cz[i] + nz * side * w);
+                    long ck = BlockPos.asLong(x, 0, z);
+                    if (!curbCol.containsKey(ck)) continue;
+                    ops.set(x, curbCol.get(ck), z, light);
+                    break;
+                }
+        }
+        for (double cp : cps) {   // checkpoint: plantilla fija sobre la cuadrícula (5 filas de cuarzo, las 3 del medio con placa de oro)
+            int i = idx(cp), y = (int) Math.floor(hh[i]);
+            boolean alongX = Math.abs(Math.cos(hd[i])) > 0.5;
+            double along = alongX ? cx[i] : cz[i], lat = alongX ? cz[i] : cx[i];
+            int a0 = (int) Math.floor(along);
+            for (int q = a0 - 2; q <= a0 + 2; q++)
+                for (int w = (int) Math.floor(lat - 5); w <= (int) Math.floor(lat + 5); w++) {
+                    if (Math.abs(w + 0.5 - lat) > 4.51) continue;
+                    int x = alongX ? q : w, z = alongX ? w : q;
+                    ops.set(x, y, z, checkTop);
+                    ops.set(x, y + 1, z, Math.abs(q - a0) <= 1 ? Blocks.LIGHT_WEIGHTED_PRESSURE_PLATE.defaultBlockState() : Blocks.AIR.defaultBlockState());
+                }
+            torii(ops, cx, cz, hd, hh, i, m);
+        }
 
         // pasarelas de 1 bloque / de paneles de cristal (4-conectadas, planas)
         Map<Long, Integer> walk = new LinkedHashMap<>();
@@ -1156,6 +1502,7 @@ public final class LuckyRace {
         int[][] cross = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
         for (int i = 0; i < m; i++) {
             cand[1][i] = Integer.MIN_VALUE;
+            cand[5][i] = (int) Math.round(dist[i] * 10);   // largo recorrido por el carril (décimas)
             byte zn = zone[i];
             if ((zn != NORMAL && zn != TUNNEL && !hazard(zn)) || edge[i] < 6 || dist[i] < 20 || dist[i] > total - 25
                     || nearCheckpoint(i * DS, i * DS, 15)) continue;
@@ -1271,7 +1618,7 @@ public final class LuckyRace {
             } else s = baseState.setValue(BlockStateProperties.NORTH, north).setValue(BlockStateProperties.SOUTH, south)
                     .setValue(BlockStateProperties.WEST, west).setValue(BlockStateProperties.EAST, east);
             ops.set(x, y + 1, z, s);
-            if (theme != 4 && Math.floorMod(x * 7 + z * 13, 9) == 0)
+            if (Math.floorMod(x * 7 + z * 13, 9) == 0)
                 ops.set(x, y + 2, z, theme == 5 ? Blocks.SOUL_LANTERN.defaultBlockState() : Blocks.LANTERN.defaultBlockState());
         }
     }
@@ -1353,24 +1700,20 @@ public final class LuckyRace {
         }
     }
 
-    /** Meta tras una recta de 100 bloques: solo una franja de 5 bloques a cuadros blancos y negros con 3 filas de placas de oro en medio. */
+    /**
+     * Meta (plantilla fija sobre la cuadrícula, la recta final siempre va hacia el este): 5 filas a cuadros blancos y
+     * negros de lado a lado, las 3 del medio con placas de oro.
+     */
     private static void finish(Ops ops, double[] px, double[] pz, double[] hd, double[] base, double half, int m) {
         int e = m - 1, y = (int) Math.floor(base[e] + 0.5);
-        double tx = Math.cos(hd[e]), tz = Math.sin(hd[e]), nx = -tz, nz = tx;
+        int a0 = (int) Math.floor(px[e] - 0.5) + 1;   // justo después del último bloque de los carriles
         BlockState bed = Blocks.BEDROCK.defaultBlockState();
-        Long2IntOpenHashMap col = new Long2IntOpenHashMap();
-        for (double d = 0; d < 5; d += 0.25)
-            for (double w = -half; w <= half; w += 0.25) {
-                int x = Mth.floor(px[e] + tx * d + nx * w), z = Mth.floor(pz[e] + tz * d + nz * w);
-                long k = BlockPos.asLong(x, 0, z);
-                int t = d >= 1 && d < 4 ? 1 : 0;   // 1 = con placa
-                if (!col.containsKey(k) || t == 1) col.put(k, t);
+        for (int x = a0; x <= a0 + 4; x++)
+            for (int z = (int) Math.floor(pz[e] - half - 1); z <= (int) Math.floor(pz[e] + half + 1); z++) {
+                if (Math.abs(z + 0.5 - pz[e]) > half) continue;
+                ops.set(x, y, z, ((x + z) & 1) == 0 ? Blocks.BLACK_CONCRETE.defaultBlockState() : Blocks.WHITE_CONCRETE.defaultBlockState());
+                ops.set(x, y - 1, z, bed);
+                if (x >= a0 + 1 && x <= a0 + 3) ops.set(x, y + 1, z, Blocks.LIGHT_WEIGHTED_PRESSURE_PLATE.defaultBlockState());
             }
-        for (Long2IntMap.Entry en : col.long2IntEntrySet()) {
-            int x = BlockPos.getX(en.getLongKey()), z = BlockPos.getZ(en.getLongKey());
-            ops.set(x, y, z, ((x + z) & 1) == 0 ? Blocks.BLACK_CONCRETE.defaultBlockState() : Blocks.WHITE_CONCRETE.defaultBlockState());
-            ops.set(x, y - 1, z, bed);
-            if (en.getIntValue() == 1) ops.set(x, y + 1, z, Blocks.LIGHT_WEIGHTED_PRESSURE_PLATE.defaultBlockState());
-        }
     }
 }

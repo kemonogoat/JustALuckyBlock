@@ -33,12 +33,13 @@ import net.minecraft.world.scores.Scoreboard;
 import net.minecraft.world.scores.criteria.ObjectiveCriteria;
 
 /**
- * Modo carrera: cronómetro, estrellas y muertes en una tabla a la derecha de la pantalla.
- * 1. Carrera: el primero en llegar gana una estrella y los demás tienen 5 minutos para llegar.
- * 2. Sala de preparación (3 minutos, sin PvP) con todas las mesas y estaciones de trabajo.
+ * Modo carrera: cronómetro, estrellas y muertes en la tabla ("Leaderboard").
+ * 1. Carrera: el primero en llegar gana una estrella; quien rompa todos los lucky blocks de su carril, otra.
+ *    Quien llega va directo a la sala de preparación (sin PvP).
+ * 2. Desde que llega el primero hay 2 minutos; después TODOS van a la arena, hayan llegado o no, como estén.
  * 3. Arena: cuenta atrás de 10 s y PvP; quien muere queda de espectador; el último en pie gana una estrella.
- * 4. Gana quien tenga más estrellas. Si hay empate, desempate en una arena nueva solo con los empatados ("TIEBREAKER").
- * En los lucky blocks también puede salir una estrella (1 de cada 100) durante la carrera.
+ * 4. Gana quien tenga más estrellas. Si hay empate, desempate en la MISMA arena (tal como quedó) solo con los empatados,
+ *    con otra cuenta atrás de 10 s. En los lucky blocks también puede salir una estrella (muy rara: 1 de cada 150).
  */
 public final class LuckyGame {
     private LuckyGame() {}
@@ -54,28 +55,61 @@ public final class LuckyGame {
     private static final Map<UUID, Integer> COLOR = new LinkedHashMap<>();
     private static final Map<UUID, Integer> STARS = new LinkedHashMap<>(), DEATHS = new LinkedHashMap<>();
     private static final Map<UUID, String> NAMES = new LinkedHashMap<>();
-    private static final Set<UUID> FINISHED = new LinkedHashSet<>(), ALIVE = new HashSet<>(), FIGHTERS = new HashSet<>();
+    private static final Set<UUID> FINISHED = new LinkedHashSet<>(), ALIVE = new HashSet<>(), FIGHTERS = new HashSet<>(), QUIT = new HashSet<>();
+    private static boolean roomReady;
+    /** Lucky blocks que le quedan a cada jugador en su carril (al romperlos todos: estrella) y cuántos eran. */
+    private static final Map<UUID, it.unimi.dsi.fastutil.longs.LongOpenHashSet> LANE_LEFT = new LinkedHashMap<>();
+    private static final Map<UUID, Integer> LANE_TOTAL = new LinkedHashMap<>();
+    /** Tiempo de llegada a la meta (ticks). */
+    private static final Map<UUID, Long> TIMES = new LinkedHashMap<>();
 
     public static boolean active() { return phase != Phase.IDLE; }
 
     /** Durante la carrera en modo Lucky Race (para la estrella de los lucky blocks). */
-    public static boolean racing() { return raceMode && (phase == Phase.RACE || phase == Phase.LAST_CALL); }
+    public static boolean racing() { return raceMode && running(); }
 
-    private static boolean running() { return phase == Phase.RACE || phase == Phase.LAST_CALL; }
+    /** Se sigue corriendo: también durante los 2 minutos de la sala (los que no llegaron aún pueden llegar). */
+    private static boolean running() { return phase == Phase.RACE || phase == Phase.LAST_CALL || phase == Phase.PREP; }
+
+    /**
+     * En cuanto alguien de la partida está en la sala de preparación (llegó a la meta, se teletransportó, lo que sea),
+     * empiezan los 2 minutos para TODOS: aviso en pantalla y en el chat, y barra arriba. Al acabar, todos a la arena.
+     */
+    private static void startPrep() {
+        if (phase != Phase.RACE && phase != Phase.LAST_CALL) return;
+        phase = Phase.PREP;
+        phaseEnd = now + PREP_TICKS;
+        if (!roomReady) { LuckyArena.ensureRoom(level); LuckyArena.refillRoom(level); roomReady = true; }
+        timerBar(Component.translatable("bar.justaluckyblock.prep", clock(phaseEnd - now)).withColor(0x55FFFF), 1f, net.minecraft.world.BossEvent.BossBarColor.BLUE);
+        titleAll(Component.translatable("msg.justaluckyblock.last_call_title").withColor(0xFF5555),
+                Component.translatable("msg.justaluckyblock.last_call_sub"), SoundEvents.RAID_HORN.value());
+        level.getServer().getPlayerList().broadcastSystemMessage(Component.translatable("msg.justaluckyblock.prep_start").withColor(0xFF5555), false);
+        board();
+    }
 
     private static List<ServerPlayer> online() {
         List<ServerPlayer> out = new ArrayList<>();
         if (level == null) return out;
         for (UUID u : STARS.keySet()) {
             ServerPlayer p = level.getServer().getPlayerList().getPlayer(u);
-            if (p != null) out.add(p);
+            if (p != null && !QUIT.contains(u)) out.add(p);
         }
         return out;
     }
 
     // ---------- inicio ----------
-    static void begin(ServerLevel l, List<ServerPlayer> players, Map<UUID, net.minecraft.world.item.DyeColor> lanes, int length, boolean keep, boolean race) {
+    static void begin(ServerLevel l, List<ServerPlayer> players, Map<UUID, net.minecraft.world.item.DyeColor> lanes, Map<UUID, Integer> laneIdx,
+                      List<long[]> lucky, int length, boolean keep, boolean race) {
         stop();
+        LANE_LEFT.clear();
+        LANE_TOTAL.clear();
+        TIMES.clear();
+        laneIdx.forEach((u, k) -> {
+            if (k < lucky.size()) {
+                LANE_LEFT.put(u, new it.unimi.dsi.fastutil.longs.LongOpenHashSet(lucky.get(k)));
+                LANE_TOTAL.put(u, lucky.get(k).length);
+            }
+        });
         level = l;
         len = length;
         keepInv = keep;
@@ -86,6 +120,8 @@ public final class LuckyGame {
         DEATHS.clear();
         NAMES.clear();
         FINISHED.clear();
+        QUIT.clear();
+        roomReady = false;
         ALIVE.clear();
         FIGHTERS.clear();
         tiebreak = false;
@@ -114,14 +150,43 @@ public final class LuckyGame {
         if (timer != null) { timer.removeAllPlayers(); timer = null; }
     }
 
+    /** Batalla de la arena: siempre de día (se para el ciclo); al acabar la partida vuelve a correr. */
+    private static boolean dayLocked;
+
+    private static void lockDay(boolean on) {
+        if (level == null || on == dayLocked) return;
+        dayLocked = on;
+        level.getGameRules().getRule(net.minecraft.world.level.GameRules.RULE_DAYLIGHT).set(!on, level.getServer());
+        if (on) level.setDayTime(Math.floorDiv(level.getDayTime(), 24000L) * 24000L + 6000L);
+    }
+
     public static void stop() {
+        lockDay(false);
         phase = Phase.IDLE;
-        hideTimer();
-        if (level != null) {
-            Scoreboard sb = level.getServer().getScoreboard();
-            Objective o = sb.getObjective(OBJ);
-            if (o != null) sb.removeObjective(o);
-        }
+        hideTimer();   // la tabla se queda (siempre visible), pero a cero: la partida acabó
+        STARS.clear();
+        DEATHS.clear();
+        TIMES.clear();
+        LANE_LEFT.clear();
+        LANE_TOTAL.clear();
+        COLOR.clear();
+        FINISHED.clear();
+        QUIT.clear();
+        ALIVE.clear();
+        FIGHTERS.clear();
+    }
+
+    private static long finishedActive() { return FINISHED.stream().filter(u -> !QUIT.contains(u)).count(); }
+
+    /** /lobby durante una partida: se rinde (queda en gris en la tabla y ya no cuenta para nada). */
+    public static void quit(ServerPlayer p) {
+        if (!active() || !STARS.containsKey(p.getUUID()) || !QUIT.add(p.getUUID())) return;
+        ALIVE.remove(p.getUUID());
+        level.getServer().getPlayerList().broadcastSystemMessage(Component.translatable("msg.justaluckyblock.gave_up", p.getDisplayName()).withColor(0xAAAAAA), false);
+        if (online().isEmpty()) { stop(); return; }
+        if (running() && !raceMode && finishedActive() >= online().size()) { phase = Phase.END; phaseEnd = now + 600; }
+        if (phase == Phase.ARENA && ALIVE.size() <= 1) arenaWin();
+        board();
     }
 
     // ---------- eventos ----------
@@ -129,30 +194,24 @@ public final class LuckyGame {
         if (!STARS.containsKey(p.getUUID())) return;
         STARS.merge(p.getUUID(), 1, Integer::sum);
         level.getServer().getPlayerList().broadcastSystemMessage(Component.translatable("msg.justaluckyblock.star_" + why, p.getDisplayName()).withColor(0xFFD700), false);
-        p.playNotifySound(SoundEvents.UI_TOAST_CHALLENGE_COMPLETE, SoundSource.MASTER, 1f, 1.2f);
+        p.playNotifySound(SoundEvents.NOTE_BLOCK_BELL.value(), SoundSource.MASTER, 1f, 1.5f);   // (la fanfarria es solo para el campeón)
         board();
     }
 
     static void onFinish(ServerPlayer p) {
-        if (!running() || !STARS.containsKey(p.getUUID()) || !FINISHED.add(p.getUUID())) return;
+        if (!running() || !STARS.containsKey(p.getUUID()) || QUIT.contains(p.getUUID()) || !FINISHED.add(p.getUUID())) return;
+        TIMES.put(p.getUUID(), Math.max(0, now - raceStart));
         long t = Math.max(0, now - raceStart) / 20;
         level.getServer().getPlayerList().broadcastSystemMessage(Component.translatable("msg.justaluckyblock.finished_time",
                 p.getDisplayName(), FINISHED.size(), String.format("%d:%02d", t / 60, t % 60)).withColor(0xFFD700), false);
-        if (!raceMode) {   // modo libre: solo tiempos; al llegar todos, la tabla se queda un rato y se quita
-            p.setRespawnPosition(Level.OVERWORLD, null, 0f, false, false);
-            if (FINISHED.size() >= online().size()) { phase = Phase.END; phaseEnd = now + 600; }
-            board();
-            return;
-        }
-        if (FINISHED.size() == 1) {
-            star(p, "first");
-            phase = Phase.LAST_CALL;
-            phaseEnd = now + 5 * 60 * 20;
-            titleAll(Component.translatable("msg.justaluckyblock.last_call_title").withColor(0xFF5555),
-                    Component.translatable("msg.justaluckyblock.last_call_sub"), SoundEvents.RAID_HORN.value());
-        }
-        p.setGameMode(GameType.SPECTATOR);   // ya llegó: mira a los demás
-        if (FINISHED.size() >= online().size()) toPrep();
+        if (FINISHED.size() == 1) star(p, "first");
+        startPrep();
+        // ya llegó: directo a la sala de preparación (sin PvP) mientras los demás terminan
+        if (!roomReady) { LuckyArena.ensureRoom(level); LuckyArena.refillRoom(level); roomReady = true; }
+        BlockPos s = LuckyArena.roomSpots(Math.max(8, STARS.size())).get((FINISHED.size() - 1) % Math.max(8, STARS.size()));
+        p.setGameMode(GameType.SURVIVAL);
+        p.teleportTo(level, s.getX() + 0.5, s.getY(), s.getZ() + 0.5, 0f, 0f);
+        p.setRespawnPosition(Level.OVERWORLD, s, 0f, true, false);
         board();
     }
 
@@ -185,11 +244,14 @@ public final class LuckyGame {
     }
 
     // ---------- fases ----------
+    /** 2 minutos en la sala de preparación desde que llega el primero. */
+    private static final int PREP_TICKS = 2 * 60 * 20;
+
     private static void toPrep() {
         phase = Phase.PREP;
-        phaseEnd = now + 3 * 60 * 20;
+        phaseEnd = now + PREP_TICKS;
         timerBar(Component.translatable("bar.justaluckyblock.prep", clock(phaseEnd - now)).withColor(0x55FFFF), 1f, net.minecraft.world.BossEvent.BossBarColor.BLUE);
-        LuckyArena.buildRoom(level);
+        if (!roomReady) { LuckyArena.ensureRoom(level); LuckyArena.refillRoom(level); roomReady = true; }
         List<ServerPlayer> ps = online();
         List<BlockPos> spots = LuckyArena.roomSpots(ps.size());
         for (int i = 0; i < ps.size(); i++) {
@@ -210,7 +272,8 @@ public final class LuckyGame {
         tiebreak = tb;
         phase = Phase.ARENA_WAIT;
         phaseEnd = now + 10 * 20;
-        LuckyArena.buildArena(level);
+        if (!tb) LuckyArena.buildArena(level);   // el desempate, en la misma arena tal como quedó
+        lockDay(true);
         FIGHTERS.clear();
         FIGHTERS.addAll(fighters);
         ALIVE.clear();
@@ -265,8 +328,19 @@ public final class LuckyGame {
         level.getServer().getPlayerList().broadcastSystemMessage(Component.translatable("msg.justaluckyblock.champion", name).withColor(0xFFD700), false);
     }
 
+    /** Fin de la partida: inventario vacío (también armadura y segunda mano), sin efectos, vida y comida llenas. */
+    private static void resetPlayer(ServerPlayer p) {
+        p.getInventory().clearContent();
+        p.removeAllEffects();
+        p.setHealth(p.getMaxHealth());
+        p.getFoodData().setFoodLevel(20);
+        p.getFoodData().setSaturation(5f);
+        p.inventoryMenu.broadcastChanges();
+    }
+
     private static void finishGame() {
         for (ServerPlayer p : online()) {
+            resetPlayer(p);
             p.setGameMode(GameType.SURVIVAL);
             p.setRespawnPosition(Level.OVERWORLD, null, 0f, false, false);
             LuckyLobby.toSpawn(p);
@@ -277,7 +351,18 @@ public final class LuckyGame {
     // ---------- tick ----------
     public static void tick(MinecraftServer server) {
         now++;
-        if (phase == Phase.IDLE || level == null) return;
+        if (level == null && LuckyWorld.is(server.overworld())) {
+            level = server.overworld();
+            LuckyArena.ensureRoom(level);   // mundos de antes: la sala nueva aparece sola (si ya está, no se toca)
+        }
+        if (phase == Phase.IDLE) {   // la tabla se ve siempre (en el lobby: los conectados y lo de la última partida)
+            if (level != null && now % 20 == 0) board();
+            return;
+        }
+        if (level == null) return;
+        if (now % 10 == 0 && (phase == Phase.RACE || phase == Phase.LAST_CALL))   // alguien entró a la sala: 2 minutos para todos
+            for (ServerPlayer p : online())
+                if (p.level() == level && LuckyArena.inRoom(p.blockPosition())) { startPrep(); break; }
         switch (phase) {
             case LAST_CALL -> {
                 if (now % 20 == 0) timerBar(Component.translatable("board.justaluckyblock.last_call", clock(phaseEnd - now)).withColor(0xFF5555),
@@ -286,7 +371,7 @@ public final class LuckyGame {
             }
             case PREP -> {
                 if ((phaseEnd - now) % 20 == 0) timerBar(Component.translatable("bar.justaluckyblock.prep", clock(phaseEnd - now)).withColor(0x55FFFF),
-                        (phaseEnd - now) / (3f * 60 * 20), net.minecraft.world.BossEvent.BossBarColor.BLUE);
+                        (phaseEnd - now) / (float) PREP_TICKS, net.minecraft.world.BossEvent.BossBarColor.BLUE);
                 long left = (phaseEnd - now) / 20;
                 if ((phaseEnd - now) % 20 == 0 && (left == 60 || left == 30 || left <= 5 && left > 0))
                     titleAll(Component.literal(String.valueOf(left)).withColor(0x55FFFF), Component.translatable("msg.justaluckyblock.prep_sub"), SoundEvents.NOTE_BLOCK_HAT.value());
@@ -319,7 +404,7 @@ public final class LuckyGame {
                 if (now >= phaseEnd) {
                     if (pendingTie != null) { Set<UUID> t = pendingTie; pendingTie = null; toArena(t, true); }
                     else if (raceMode) finishGame();
-                    else stop();
+                    else { for (ServerPlayer p : online()) resetPlayer(p); stop(); }
                 }
             }
             default -> {}
@@ -345,6 +430,20 @@ public final class LuckyGame {
         return String.format("%d:%02d", t / 60, t % 60);
     }
 
+    /** Lucky block roto: si era de su carril, cuenta; al romper todos los de su carril, estrella (modo carrera). */
+    public static void onLuckyBroken(ServerPlayer p, BlockPos pos) {
+        if (!racing()) return;
+        var left = LANE_LEFT.get(p.getUUID());
+        if (left == null || !left.remove(pos.asLong())) return;
+        if (left.isEmpty() && LANE_TOTAL.getOrDefault(p.getUUID(), 0) > 0) star(p, "lane");
+        board();
+    }
+
+    /**
+     * Tabla ("Leaderboard"): keepInventory y modo; el estado (tiempo, sala, arena); y una fila por cada jugador conectado,
+     * siempre (aunque tenga 0): ★ estrellas, ☠ muertes, nombre, lucky blocks rotos de su carril y su tiempo de llegada.
+     * Toda la fila va del color de su carril (gris si se rindió, se desconectó o cayó en la arena).
+     */
     private static void board() {
         if (level == null) return;
         Scoreboard sb = level.getServer().getScoreboard();
@@ -355,36 +454,50 @@ public final class LuckyGame {
             sb.setDisplayObjective(DisplaySlot.SIDEBAR, o);
         }
         List<Component> lines = new ArrayList<>();
-        lines.add(Component.translatable("board.justaluckyblock.mode", Component.translatable(raceMode ? "board.justaluckyblock.mode_race" : "board.justaluckyblock.mode_free")
-                .withColor(raceMode ? 0xFFD700 : 0x55FFFF)).withColor(0xCCCCCC));
-        lines.add(Component.translatable("board.justaluckyblock.keep", keepInv ? "true" : "false").withColor(0xCCCCCC));
-        lines.add(Component.translatable("board.justaluckyblock.length", len).withColor(0xCCCCCC));
+        boolean kp = keepInv, rm = raceMode;
+        if (phase == Phase.IDLE) {   // en el lobby: las opciones elegidas ahora
+            LuckyRace.Data d = LuckyRace.Data.get(level);
+            kp = d.optKeep;
+            rm = d.optRace;
+        }
+        lines.add(Component.literal("keepInventory ").withColor(0xCCCCCC)
+                .append(Component.literal(kp ? "true" : "false").withColor(kp ? 0x55FF55 : 0xFF5555)));
+        lines.add(Component.translatable(rm ? "board.justaluckyblock.mode_race" : "board.justaluckyblock.mode_free").withColor(rm ? 0xFFD700 : 0x55FFFF));
+        int np = phase == Phase.IDLE ? LuckyRace.Data.get(level).optN : online().size();   // en el lobby: los elegidos; en partida: los que juegan
+        lines.add(Component.translatable("board.justaluckyblock.players", Component.literal(np > 0 ? String.valueOf(np) : "—").withColor(0xFFFFFF)).withColor(0xCCCCCC));
         Component status = switch (phase) {
             case RACE -> Component.translatable("board.justaluckyblock.race", clock(now - raceStart));
             case LAST_CALL -> Component.translatable("board.justaluckyblock.last_call", clock(phaseEnd - now)).withColor(0xFF5555);
             case PREP -> Component.translatable("board.justaluckyblock.prep", clock(phaseEnd - now)).withColor(0x55FFFF);
             case ARENA_WAIT, ARENA -> Component.translatable(tiebreak ? "board.justaluckyblock.tiebreak" : "board.justaluckyblock.arena", ALIVE.size()).withColor(0xFF55FF);
+            case IDLE -> Component.translatable("board.justaluckyblock.lobby").withColor(0x55FF55);
             default -> Component.translatable("board.justaluckyblock.end").withColor(0xFFD700);
         };
         lines.add(status);
         lines.add(Component.literal(" "));
-        List<UUID> order = new ArrayList<>(STARS.keySet());
-        order.sort((a2, b2) -> STARS.get(b2) - STARS.get(a2));
+        List<UUID> order = new ArrayList<>();   // todos los conectados (los que no juegan también, con 0)
+        for (ServerPlayer p : level.getServer().getPlayerList().getPlayers()) {
+            order.add(p.getUUID());
+            NAMES.putIfAbsent(p.getUUID(), p.getGameProfile().getName());
+        }
+        order.sort((a2, b2) -> STARS.getOrDefault(b2, 0) != STARS.getOrDefault(a2, 0).intValue() ? STARS.getOrDefault(b2, 0) - STARS.getOrDefault(a2, 0)
+                : Long.compare(TIMES.getOrDefault(a2, Long.MAX_VALUE), TIMES.getOrDefault(b2, Long.MAX_VALUE)));
         for (UUID u : order) {
-            int st = STARS.get(u), d = DEATHS.getOrDefault(u, 0);
-            boolean online = level.getServer().getPlayerList().getPlayer(u) != null;
-            boolean out = !online || ((phase == Phase.ARENA || phase == Phase.ARENA_WAIT || phase == Phase.END) && !ALIVE.contains(u) && !FIGHTERS.isEmpty());
-            lines.add(Component.literal("")
-                    .append(Component.literal("☠" + d + " ").withColor(out ? 0x777777 : 0xFF7777))
-                    .append(Component.literal("★" + st + " ").withColor(out ? 0x777777 : 0xFFD700))
-                    .append(Component.literal(NAMES.getOrDefault(u, "?")).withColor(out ? 0x777777 : COLOR.getOrDefault(u, 0xFFFFFF))));
+            int st = STARS.getOrDefault(u, 0), d = DEATHS.getOrDefault(u, 0);
+            boolean out = QUIT.contains(u) || ((phase == Phase.ARENA || phase == Phase.ARENA_WAIT || phase == Phase.END) && !ALIVE.contains(u) && !FIGHTERS.isEmpty());
+            int col = out ? 0x777777 : COLOR.getOrDefault(u, 0xFFFFFF);
+            StringBuilder row = new StringBuilder("★" + st + " ☠" + d + " " + NAMES.getOrDefault(u, "?"));
+            Integer tot = LANE_TOTAL.get(u);
+            if (raceMode && tot != null && tot > 0) row.append(" ").append(tot - LANE_LEFT.get(u).size()).append("/").append(tot);
+            if (TIMES.containsKey(u)) row.append(" ⌚").append(clock(TIMES.get(u)));
+            lines.add(Component.literal(row.toString()).withColor(col));
         }
         for (int i = 0; i < lines.size(); i++) {
-            var acc = sb.getOrCreatePlayerScore(ScoreHolder.forNameOnly("#l" + i), o);
+            var acc = sb.getOrCreatePlayerScore(ScoreHolder.forNameOnly("jalb_l" + i), o);
             acc.set(100 - i);
             acc.display(lines.get(i));
         }
-        for (int i = lines.size(); i < shownLines; i++) sb.resetSinglePlayerScore(ScoreHolder.forNameOnly("#l" + i), o);
+        for (int i = lines.size(); i < shownLines; i++) sb.resetSinglePlayerScore(ScoreHolder.forNameOnly("jalb_l" + i), o);
         shownLines = lines.size();
     }
 

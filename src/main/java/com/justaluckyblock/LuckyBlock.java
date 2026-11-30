@@ -14,8 +14,10 @@ public final class LuckyBlock extends Block {
 
     @Override
     public BlockState playerWillDestroy(Level level, BlockPos pos, BlockState state, Player player) {
-        if (level instanceof ServerLevel sl && player instanceof ServerPlayer sp && !sp.isSpectator())
+        if (level instanceof ServerLevel sl && player instanceof ServerPlayer sp && !sp.isSpectator()) {
+            LuckyGame.onLuckyBroken(sp, pos);
             LuckyEvents.later(1, () -> LuckyEvents.open(sl, pos.immutable(), sp));
+        }
         return super.playerWillDestroy(level, pos, state, player);
     }
 }
