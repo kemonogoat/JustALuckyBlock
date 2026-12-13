@@ -19,6 +19,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.function.Consumer;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.Holder;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -482,12 +483,12 @@ public final class LuckyRace {
                     Component.translatable("color.minecraft." + cols[lane].getName())).withColor(cols[lane].getTextColor()));
         }
         LuckyGame.begin(l, ps, laneColor, laneIdx, d.lucky, d.len, d.optKeep, d.optRace);
-        for (int k = 0; k < 10; k++) {   // cuenta atrás desde 10
-            int left = 10 - k;
+        for (int k = 0; k < 5; k++) {   // cuenta atrás desde 5
+            int left = 5 - k;
             LuckyEvents.later(20 + k * 20, () -> title(l, Component.literal(String.valueOf(left)).withColor(left <= 3 ? 0xFF5555 : 0xFFDD55),
                     SoundEvents.NOTE_BLOCK_PLING.value(), left <= 3 ? 1.5f : 1f));
         }
-        LuckyEvents.later(220, () -> {
+        LuckyEvents.later(120, () -> {
             unfreezeAll(l.getServer());   // ¡0! ya se pueden mover
             title(l, Component.translatable("msg.justaluckyblock.go").withColor(0x55FF55), SoundEvents.NOTE_BLOCK_PLING.value(), 2f);
         });
@@ -610,7 +611,7 @@ public final class LuckyRace {
     // =====================================================================
     private static final byte NORMAL = 0, GAP = 1, STONES = 2, ICE = 3, MAGMA = 4, HONEY = 5, NARROW = 6, PANES = 7, NOLUCKY = 8,
             CHECK = 9, TUNNEL = 10;
-    private static final int F_WATER = 1, F_SLIME = 2, F_CHEST = 3, F_STONE = 4;
+    private static final int F_WATER = 1, F_SLIME = 2, F_CHEST = 3, F_STONE = 4, F_GEYSER = 5, F_SPIN = 6, F_BELT = 7, F_EJECT = 8;
     private static final int THEMES = 8;
     /** Checkpoints (posición en la espina) del circuito que se está generando. */
     private static double[] cps = {};
@@ -1171,7 +1172,12 @@ public final class LuckyRace {
     // ---------- pruebas de cada carril ----------
     private static void gimmicks(Random r, double from, double to, double[] base, double[] bump, byte[] zone, List<int[]> f, int m) {
         double g = from;
+        boolean create = LuckyCreate.loaded();
         while (g < to - 25) {
+            if (create && r.nextFloat() < 0.12) {   // trampas de Create (pocas: cada una lleva motor y alguna, contraption)
+                double len = createTrap(r, r.nextInt(4), g, to, base, bump, zone, f, m);
+                if (len > 0) { g += len + 30 + r.nextInt(30); continue; }
+            }
             if (r.nextFloat() < 0.6) {
                 double len = gimmick(r, r.nextInt(12), g, to, base, bump, zone, f, m);
                 if (len > 0) { g += len + 25 + r.nextInt(25); continue; }
@@ -1188,6 +1194,20 @@ public final class LuckyRace {
         if (g - pre < 0 || g + total > to || nearCheckpoint(g - pre, g + total, 25)) return -1;
         for (int i = i0; i <= i1; i++) { zone[i] = z; bump[i] = b0 - base[i]; }
         for (int i = i1 + 1; i <= idx(g + total) && i < m; i++) bump[i] = dl - Math.signum(dl) * stair(i * DS - g - len, (int) Math.abs(dl));
+        return total;
+    }
+
+    /** Tramo plano con una trampa de Create: 0 géiseres, 1 barra giratoria, 2 cintas, 3 eyector. */
+    private static double createTrap(Random r, int type, double g, double to, double[] base, double[] bump, byte[] zone, List<int[]> f, int m) {
+        double len = type == 2 ? 18 : 14;
+        double total = flat(g, len, to, base, bump, zone, NOLUCKY, m);
+        if (total < 0) return -1;
+        switch (type) {
+            case 0 -> { for (int k = 0; k < 3; k++) f.add(new int[]{F_GEYSER, idx(g + 3 + k * 4), r.nextInt(7) - 3, 0}); }
+            case 1 -> f.add(new int[]{F_SPIN, idx(g + len / 2), 0, 0});
+            case 2 -> f.add(new int[]{F_BELT, idx(g + 3), 0, 12});
+            default -> f.add(new int[]{F_EJECT, idx(g + 3), 0, 0});
+        }
         return total;
     }
 
@@ -1381,9 +1401,8 @@ public final class LuckyRace {
             float d = passD.getFloat(pp);
             byte zn = zone[i];
             boolean isCurb = d > 4.51f;
-            // inicio y final del carril cortados en recto (sin la punta redondeada)
+            // el inicio queda redondeado (justo detrás de la salida); el final se corta en recto
             // (con margen: la columna justo en el punto final queda entera, no partida por un error de redondeo)
-            if (i == 0 && (x + 0.5 - cx[0]) * Math.cos(hd[0]) + (z + 0.5 - cz[0]) * Math.sin(hd[0]) < -0.25) continue;
             if (i == m - 1 && (x + 0.5 - cx[i]) * Math.cos(hd[i]) + (z + 0.5 - cz[i]) * Math.sin(hd[i]) > 0.25) continue;
             // bordes rotos cerca de huecos: faltan columnas al azar (nunca el centro) y quedan escombros flotando debajo
             if (edge[i] < 4 && d > 1.5f && hash(seed, x, z) % 100 < (int) ((1 - edge[i] / 4) * 75)) continue;   // borde roto
@@ -1555,6 +1574,21 @@ public final class LuckyRace {
                         ops.set(gx, gy, gz, hash(seed, gx, gy) % 3 == 0 ? block(gc, "stained_glass") : block(gc, "stained_glass_pane"));
                     }
                 }
+                case F_GEYSER, F_SPIN, F_BELT, F_EJECT -> {
+                    double nx = -Math.sin(hd[i]), nz = Math.cos(hd[i]), fx = Math.cos(hd[i]), fz = Math.sin(hd[i]);
+                    BlockPos at = new BlockPos(Mth.floor(cx[i] + nx * f[2]), y, Mth.floor(cz[i] + nz * f[2]));
+                    Direction dir = Math.abs(fx) > Math.abs(fz) ? (fx > 0 ? Direction.EAST : Direction.WEST) : (fz > 0 ? Direction.SOUTH : Direction.NORTH);
+                    boolean straight = Math.max(Math.abs(fx), Math.abs(fz)) > 0.94;
+                    int kind = f[0] == F_BELT && !straight ? F_GEYSER : f[0], len = f[3], col = color.getId();
+                    ops.post.add(l -> {
+                        switch (kind) {
+                            case F_GEYSER -> LuckyCreate.geyser(l, at);
+                            case F_SPIN -> LuckyCreate.spinner(l, at, col);
+                            case F_BELT -> LuckyCreate.belts(l, at, dir, 4, len, 64);
+                            default -> LuckyCreate.ejector(l, at, dir);
+                        }
+                    });
+                }
                 default -> {}
             }
         }
@@ -1679,24 +1713,31 @@ public final class LuckyRace {
 
     private static BlockState leaves(Block b) { return b.defaultBlockState().setValue(LeavesBlock.PERSISTENT, true); }
 
-    /** Plataforma de salida (separada del lobby), una franja de color por carril. */
+    /**
+     * Salida: sin plataforma detrás (el carril empieza redondeado justo detrás del jugador, que aparece 2 bloques antes
+     * de la línea). Línea a cuadros y un arco del color de cada carril encima.
+     */
     private static void startArea(Ops ops, int n, DyeColor[] cols) {
-        int w = (int) Math.ceil((n - 1) * SLOT / 2.0) + 6;
-        BlockState top = Blocks.WHITE_CONCRETE.defaultBlockState(), bed = Blocks.BEDROCK.defaultBlockState();
-        for (int x = START_X - 8; x <= START_X; x++)
-            for (int z = -w; z <= w + 1; z++) {
-                ops.set(x, Y, z, top);
-                ops.set(x, Y - 1, z, bed);
-            }
+        BlockState black = Blocks.BLACK_CONCRETE.defaultBlockState(), white = Blocks.WHITE_CONCRETE.defaultBlockState(),
+                light = Blocks.SEA_LANTERN.defaultBlockState();
+        int lx = START_X + 4;   // línea de salida: x = lx, lx + 1
         for (int k = 0; k < n; k++) {
             int zc = Mth.floor(slotOff(k, n) + 0.5);
-            for (int z = zc - 4; z <= zc + 4; z++) {
-                for (int x = START_X - 6; x <= START_X - 2; x++) ops.set(x, Y, z, block(cols[k], "concrete"));
-                for (int x = START_X + 7; x <= START_X + 8; x++)   // línea de salida a cuadros
-                    ops.set(x, Y, z, ((x + z) & 1) == 0 ? Blocks.BLACK_CONCRETE.defaultBlockState() : Blocks.WHITE_CONCRETE.defaultBlockState());
+            BlockState arch = block(cols[k], "concrete");
+            for (int x = lx; x <= lx + 1; x++) {
+                for (int z = zc - 4; z <= zc + 4; z++) ops.set(x, Y, z, ((x + z) & 1) == 0 ? black : white);
+                // fila de bloques flecha del color del carril justo después de la línea, apuntando hacia delante (este)
+                for (int z = zc - 4; z <= zc + 4; z++)
+                    ops.set(lx + 2, Y, z, JustALuckyBlock.ARROWS.get(cols[k].getId()).get().getBlock().defaultBlockState()
+                            .setValue(net.minecraft.world.level.block.HorizontalDirectionalBlock.FACING, Direction.WEST));
+                // arco: pilares sobre los bordes, curva arriba
+                for (int dz = -5; dz <= 5; dz++) {
+                    int a = Math.abs(dz), z = zc + dz;
+                    if (a == 5) for (int y = 1; y <= 4; y++) ops.set(x, Y + y, z, arch);
+                    if (a >= 4) ops.set(x, Y + 5, z, arch);
+                    if (a <= 3) ops.set(x, Y + 6, z, a == 0 ? light : arch);
+                }
             }
-            ops.set(START_X - 7, Y + 1, zc - 4, Blocks.LANTERN.defaultBlockState());
-            ops.set(START_X - 7, Y + 1, zc + 4, Blocks.LANTERN.defaultBlockState());
         }
     }
 

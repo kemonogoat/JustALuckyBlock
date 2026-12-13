@@ -34,6 +34,17 @@ public final class JustALuckyBlock {
             () -> new LuckyBlock(BlockBehaviour.Properties.of().mapColor(MapColor.GOLD).strength(0.3f).sound(SoundType.STONE)));
     public static final DeferredHolder<Item, BlockItem> LUCKY_ITEM = ITEMS.registerSimpleBlockItem(LUCKY_BLOCK);
 
+    /** Bloques flecha de los 16 colores: brillan (luz 15, caras a plena luz, valen con shaders) y la flecha avanza animada. */
+    public static final java.util.List<DeferredHolder<Item, BlockItem>> ARROWS = new java.util.ArrayList<>();
+    static {
+        for (net.minecraft.world.item.DyeColor c : net.minecraft.world.item.DyeColor.values()) {
+            DeferredBlock<Block> b = BLOCKS.register("arrow_" + c.getName(), () -> new net.minecraft.world.level.block.GlazedTerracottaBlock(
+                    BlockBehaviour.Properties.of().mapColor(c).strength(1.4f).sound(SoundType.STONE).lightLevel(s -> 15)
+                            .emissiveRendering((s, l, q) -> true).hasPostProcess((s, l, q) -> true)));
+            ARROWS.add(ITEMS.registerSimpleBlockItem(b));
+        }
+    }
+
     public JustALuckyBlock(IEventBus modBus, ModContainer container) {
         BLOCKS.register(modBus);
         ITEMS.register(modBus);
@@ -41,6 +52,8 @@ public final class JustALuckyBlock {
         modBus.addListener((BuildCreativeModeTabContentsEvent e) -> {
             if (e.getTabKey() == CreativeModeTabs.FUNCTIONAL_BLOCKS || e.getTabKey() == CreativeModeTabs.BUILDING_BLOCKS)
                 e.accept(LUCKY_ITEM.get());
+            if (e.getTabKey() == CreativeModeTabs.COLORED_BLOCKS || e.getTabKey() == CreativeModeTabs.FUNCTIONAL_BLOCKS)
+                for (var a : ARROWS) e.accept(a.get());
         });
         NeoForge.EVENT_BUS.register(new LuckyEvents.Hooks());
         NeoForge.EVENT_BUS.register(new LuckyWorld());

@@ -326,12 +326,20 @@ final class LuckyChaos {
     // =====================================================================
     // Laberinto de obsidiana: reemplaza un trozo del carril; hasta cruzarlo no se pueden poner ni romper bloques
     // =====================================================================
-    private record Maze(Direction dir, BlockPos origin, int len, long until) {}
+    private record Maze(BlockPos plate, long until, List<BlockPos> lamps, net.minecraft.resources.ResourceKey<net.minecraft.world.level.Level> dim,
+                        net.minecraft.world.phys.Vec3 back, float yaw, float pitch) {}
     private static final Map<UUID, Maze> MAZES = new HashMap<>();
+    private static int mazeSlot;
 
+    /**
+     * Laberinto en otra parte (lejos del circuito): concreto negro, techo negro y suelo de lámparas de redstone que se
+     * encienden y apagan al azar. Se empieza en una salita negra; al final hay una placa de presión que te devuelve
+     * a donde estabas. 5 minutos como mucho.
+     */
     static void obsidianMaze(ServerLevel l, BlockPos p, ServerPlayer pl) {
-        Direction fwd = pl.getDirection(), side = fwd.getClockWise();
-        int cells = 7, size = cells * 2 + 1;   // 15 x 15 bloques, paredes de 3 de alto
+        if (MAZES.containsKey(pl.getUUID())) return;
+        Direction fwd = Direction.SOUTH, side = fwd.getClockWise();
+        int cells = 10, size = cells * 2 + 1;   // 21 x 21 bloques, paredes de 3 de alto
         boolean[][] open = new boolean[size][size];   // [a lo largo][a lo ancho]
         boolean[][] seen = new boolean[cells][cells];
         java.util.ArrayDeque<int[]> st = new java.util.ArrayDeque<>();
@@ -353,19 +361,35 @@ final class LuckyChaos {
             open[1 + c[0] + n[0]][1 + c[1] + n[1]] = true;
             st.push(n);
         }
-        open[0][1 + sc * 2] = true;   // entrada (delante del jugador)
-        open[size - 1][1 + R.nextInt(cells) * 2] = true;   // salida al otro lado
-        BlockPos o = pl.blockPosition().relative(fwd, 1).relative(side, -cells);
-        BlockState obs = Blocks.OBSIDIAN.defaultBlockState(), air = Blocks.AIR.defaultBlockState(), cry = Blocks.CRYING_OBSIDIAN.defaultBlockState();
-        for (int a = 0; a < size; a++)
-            for (int b = 0; b < size; b++) {
+        int entry = 1 + sc * 2, exitB = 1 + R.nextInt(cells) * 2;
+        open[0][entry] = true;   // entrada desde la salita
+        open[size - 1][exitB] = true;   // salida al otro lado
+        BlockPos o = new BlockPos(-15000 + (mazeSlot++ % 12) * 48, 120, -15000);
+        BlockState wall = Blocks.BLACK_CONCRETE.defaultBlockState(), air = Blocks.AIR.defaultBlockState(),
+                lamp = Blocks.REDSTONE_LAMP.defaultBlockState();
+        List<BlockPos> lamps = new ArrayList<>();
+        BlockPos plate = null;
+        for (int a = -4; a <= size + 1; a++)
+            for (int b = -1; b <= size; b++) {
                 BlockPos col = o.relative(fwd, a).relative(side, b);
-                l.setBlock(col.below(), R.nextInt(9) == 0 ? cry : obs, 3);
-                for (int y = 0; y < 3; y++) l.setBlock(col.above(y), open[a][b] ? air : obs, 3);
-                l.setBlock(col.above(3), air, 3);
+                boolean room = a < 0 && a >= -3 && Math.abs(b - entry) <= 1;
+                boolean end = a == size && b == exitB;
+                boolean path = room || end || a >= 0 && a < size && b >= 0 && b < size && open[a][b];
+                l.setBlock(col.below(), path ? lamp : wall, 2);
+                if (path) lamps.add(col.below().immutable());
+                for (int y = 0; y < 3; y++) l.setBlock(col.above(y), path ? air : wall, 2);
+                l.setBlock(col.above(3), wall, 2);
+                if (end) plate = col.immutable();
             }
-        MAZES.put(pl.getUUID(), new Maze(fwd, o.immutable(), size, ticks + 20 * 60 * 5));
-        l.playSound(null, pl.blockPosition(), SoundEvents.RESPAWN_ANCHOR_SET_SPAWN, SoundSource.BLOCKS, 1.5f, 0.6f);
+        l.setBlock(plate, Blocks.POLISHED_BLACKSTONE_PRESSURE_PLATE.defaultBlockState(), 2);
+        for (BlockPos q : lamps)
+            if (R.nextInt(3) == 0) l.setBlock(q, lamp.setValue(net.minecraft.world.level.block.RedstoneLampBlock.LIT, true), 2);
+        MAZES.put(pl.getUUID(), new Maze(plate, ticks + 20 * 60 * 5, lamps, pl.level().dimension(), pl.position(), pl.getYRot(), pl.getXRot()));
+        BlockPos start = o.relative(fwd, -2).relative(side, entry);
+        pl.stopRiding();
+        pl.teleportTo(l, start.getX() + 0.5, start.getY(), start.getZ() + 0.5, fwd.toYRot(), 0f);
+        pl.resetFallDistance();
+        l.playSound(null, start, SoundEvents.RESPAWN_ANCHOR_SET_SPAWN, SoundSource.BLOCKS, 1.5f, 0.6f);
     }
 
     /** ¿Está dentro de un laberinto (sin poder poner ni romper bloques)? */
@@ -375,18 +399,29 @@ final class LuckyChaos {
         return true;
     }
 
+    private static void leaveMaze(ServerPlayer p, Maze m, boolean won) {
+        ServerLevel back = p.server.getLevel(m.dim);
+        if (back == null) back = p.server.overworld();
+        p.teleportTo(back, m.back.x, m.back.y, m.back.z, m.yaw, m.pitch);
+        p.resetFallDistance();
+        p.playNotifySound(won ? SoundEvents.PLAYER_LEVELUP : SoundEvents.NOTE_BLOCK_BASS.value(), SoundSource.MASTER, 1f, won ? 1.8f : 0.6f);
+    }
+
     private static void mazeTick(net.minecraft.server.MinecraftServer server) {
         for (Iterator<Map.Entry<UUID, Maze>> it = MAZES.entrySet().iterator(); it.hasNext(); ) {
             var e = it.next();
             Maze m = e.getValue();
             ServerPlayer p = server.getPlayerList().getPlayer(e.getKey());
-            if (p == null || ticks > m.until || !p.isAlive()) { it.remove(); continue; }
-            // avance a lo largo del laberinto: al pasar la última fila, ya lo cruzó
-            double along = (p.getX() - (m.origin.getX() + 0.5)) * m.dir.getStepX() + (p.getZ() - (m.origin.getZ() + 0.5)) * m.dir.getStepZ();
-            if (along > m.len - 0.5) {
-                it.remove();
-                p.playNotifySound(SoundEvents.PLAYER_LEVELUP, SoundSource.MASTER, 1f, 1.8f);
+            if (p == null || !p.isAlive()) { it.remove(); continue; }
+            if (ticks > m.until) { it.remove(); leaveMaze(p, m, false); continue; }
+            ServerLevel lv = p.serverLevel();
+            for (int k = 0; k < Math.max(1, m.lamps.size() / 10); k++) {   // parpadeo al azar
+                BlockPos q = m.lamps.get(R.nextInt(m.lamps.size()));
+                BlockState st = lv.getBlockState(q);
+                if (st.is(Blocks.REDSTONE_LAMP))
+                    lv.setBlock(q, st.setValue(net.minecraft.world.level.block.RedstoneLampBlock.LIT, !st.getValue(net.minecraft.world.level.block.RedstoneLampBlock.LIT)), 2);
             }
+            if (p.blockPosition().equals(m.plate)) { it.remove(); leaveMaze(p, m, true); }   // pisó la placa del final
         }
     }
 

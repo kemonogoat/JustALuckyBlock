@@ -75,14 +75,27 @@ public final class LuckyGame {
      * En cuanto alguien de la partida está en la sala de preparación (llegó a la meta, se teletransportó, lo que sea),
      * empiezan los 2 minutos para TODOS: aviso en pantalla y en el chat, y barra arriba. Al acabar, todos a la arena.
      */
-    private static void startPrep() {
+    /** Quienes ya entraron a la sala (cada nuevo se anuncia a todos con el tiempo que queda). */
+    private static final Set<UUID> ARRIVED = new HashSet<>();
+
+    private static void arrived(ServerPlayer p) {
+        if (!ARRIVED.add(p.getUUID())) return;
+        if (phase == Phase.RACE || phase == Phase.LAST_CALL) startPrep(p);
+        else if (phase == Phase.PREP)
+            titleAll(Component.translatable("msg.justaluckyblock.arena_left", clock(phaseEnd - now)).withColor(0xFF5555),
+                    Component.translatable("msg.justaluckyblock.arrived", p.getGameProfile().getName()).withColor(COLOR.getOrDefault(p.getUUID(), 0xFFFFFF)),
+                    SoundEvents.NOTE_BLOCK_BELL.value());
+    }
+
+    private static void startPrep(ServerPlayer who) {
         if (phase != Phase.RACE && phase != Phase.LAST_CALL) return;
         phase = Phase.PREP;
         phaseEnd = now + PREP_TICKS;
         if (!roomReady) { LuckyArena.ensureRoom(level); LuckyArena.refillRoom(level); roomReady = true; }
         timerBar(Component.translatable("bar.justaluckyblock.prep", clock(phaseEnd - now)).withColor(0x55FFFF), 1f, net.minecraft.world.BossEvent.BossBarColor.BLUE);
-        titleAll(Component.translatable("msg.justaluckyblock.last_call_title").withColor(0xFF5555),
-                Component.translatable("msg.justaluckyblock.last_call_sub"), SoundEvents.RAID_HORN.value());
+        titleAll(Component.translatable("msg.justaluckyblock.arena_left", clock(phaseEnd - now)).withColor(0xFF5555),
+                Component.translatable("msg.justaluckyblock.arrived", who.getGameProfile().getName()).withColor(COLOR.getOrDefault(who.getUUID(), 0xFFFFFF)),
+                SoundEvents.RAID_HORN.value());
         level.getServer().getPlayerList().broadcastSystemMessage(Component.translatable("msg.justaluckyblock.prep_start").withColor(0xFF5555), false);
         board();
     }
@@ -122,6 +135,7 @@ public final class LuckyGame {
         FINISHED.clear();
         QUIT.clear();
         roomReady = false;
+        ARRIVED.clear();
         ALIVE.clear();
         FIGHTERS.clear();
         tiebreak = false;
@@ -131,7 +145,7 @@ public final class LuckyGame {
             NAMES.put(p.getUUID(), p.getGameProfile().getName());
         }
         phase = Phase.RACE;
-        raceStart = now + 220;   // tras la cuenta atrás de 10
+        raceStart = now + 120;   // tras la cuenta atrás de 5
         board();
     }
 
@@ -205,7 +219,7 @@ public final class LuckyGame {
         level.getServer().getPlayerList().broadcastSystemMessage(Component.translatable("msg.justaluckyblock.finished_time",
                 p.getDisplayName(), FINISHED.size(), String.format("%d:%02d", t / 60, t % 60)).withColor(0xFFD700), false);
         if (FINISHED.size() == 1) star(p, "first");
-        startPrep();
+        arrived(p);
         // ya llegó: directo a la sala de preparación (sin PvP) mientras los demás terminan
         if (!roomReady) { LuckyArena.ensureRoom(level); LuckyArena.refillRoom(level); roomReady = true; }
         BlockPos s = LuckyArena.roomSpots(Math.max(8, STARS.size())).get((FINISHED.size() - 1) % Math.max(8, STARS.size()));
@@ -253,6 +267,7 @@ public final class LuckyGame {
         timerBar(Component.translatable("bar.justaluckyblock.prep", clock(phaseEnd - now)).withColor(0x55FFFF), 1f, net.minecraft.world.BossEvent.BossBarColor.BLUE);
         if (!roomReady) { LuckyArena.ensureRoom(level); LuckyArena.refillRoom(level); roomReady = true; }
         List<ServerPlayer> ps = online();
+        for (ServerPlayer p : ps) ARRIVED.add(p.getUUID());   // llevados todos a la vez: sin anuncio por cada uno
         List<BlockPos> spots = LuckyArena.roomSpots(ps.size());
         for (int i = 0; i < ps.size(); i++) {
             ServerPlayer p = ps.get(i);
@@ -360,9 +375,9 @@ public final class LuckyGame {
             return;
         }
         if (level == null) return;
-        if (now % 10 == 0 && (phase == Phase.RACE || phase == Phase.LAST_CALL))   // alguien entró a la sala: 2 minutos para todos
+        if (now % 10 == 0 && running())   // alguien entró a la sala: el primero empieza los 2 minutos, los demás se anuncian
             for (ServerPlayer p : online())
-                if (p.level() == level && LuckyArena.inRoom(p.blockPosition())) { startPrep(); break; }
+                if (p.level() == level && LuckyArena.inRoom(p.blockPosition())) arrived(p);
         switch (phase) {
             case LAST_CALL -> {
                 if (now % 20 == 0) timerBar(Component.translatable("board.justaluckyblock.last_call", clock(phaseEnd - now)).withColor(0xFF5555),

@@ -1,0 +1,55 @@
+{
+ "parent": "block/block",
+ "render_type": "minecraft:solid",
+ "textures": {
+  "particle": "justaluckyblock:block/arrow_yellow",
+  "top": "justaluckyblock:block/arrow_yellow",
+  "side": "justaluckyblock:block/arrow_yellow_side"
+ },
+ "elements": [
+  {
+   "from": [
+    0,
+    0,
+    0
+   ],
+   "to": [
+    16,
+    16,
+    16
+   ],
+   "neoforge_data": {
+    "block_light": 15,
+    "sky_light": 15
+   },
+   "faces": {
+    "up": {
+     "texture": "#top",
+     "cullface": "up"
+    },
+    "down": {
+     "texture": "#side",
+     "cullface": "down"
+    },
+    "north": {
+     "texture": "#side",
+     "cullface": "north"
+    },
+    "south": {
+     "texture": "#side",
+     "cullface": "south"
+    },
+    "east": {
+     "texture": "#top",
+     "rotation": 90,
+     "cullface": "east"
+    },
+    "west": {
+     "texture": "#top",
+     "rotation": 270,
+     "cullface": "west"
+    }
+   }
+  }
+ ]
+}

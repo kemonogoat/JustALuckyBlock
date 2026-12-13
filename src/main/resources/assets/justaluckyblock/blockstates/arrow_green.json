@@ -1,0 +1,19 @@
+{
+ "variants": {
+  "facing=north": {
+   "model": "justaluckyblock:block/arrow_green",
+   "y": 180
+  },
+  "facing=east": {
+   "model": "justaluckyblock:block/arrow_green",
+   "y": 270
+  },
+  "facing=south": {
+   "model": "justaluckyblock:block/arrow_green"
+  },
+  "facing=west": {
+   "model": "justaluckyblock:block/arrow_green",
+   "y": 90
+  }
+ }
+}

@@ -65,7 +65,7 @@ import net.neoforged.neoforge.event.server.ServerStartingEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
 
 /**
- * Lo que pasa al romper un lucky block. 55 % suerte, 45 % mala suerte; dentro de cada lado, un evento al azar por peso.
+ * Lo que pasa al romper un lucky block. 50 % suerte, 50 % mala suerte; dentro de cada lado, un evento al azar por peso.
  * Todo reconoce lo que haya en la instancia: mobs hostiles, efectos, menas, gemas, comida y armaduras de cualquier mod.
  */
 public final class LuckyEvents {
@@ -256,7 +256,7 @@ public final class LuckyEvents {
             l.sendParticles(ParticleTypes.TOTEM_OF_UNDYING, p.getX() + 0.5, p.getY() + 0.5, p.getZ() + 0.5, 40, 0.4, 0.6, 0.4, 0.3);
             return;
         }
-        boolean lucky = R.nextFloat() < 0.55f;
+        boolean lucky = R.nextFloat() < 0.5f;
         Ev ev = pick(lucky ? GOOD : BAD);
         while (ev.id.equals("crumble") && roofed(l, pl)) ev = pick(BAD);   // nunca dentro de un túnel
         while (wasFast && ev.id.equals("tick_rush")) ev = pick(BAD);
@@ -1074,6 +1074,21 @@ public final class LuckyEvents {
                         LuckyNet.openFor(ctx.getSource().getPlayerOrException());
                         return 1;
                     })
+                    .then(Commands.literal("createtest").then(Commands.argument("pos", net.minecraft.commands.arguments.coordinates.BlockPosArgument.blockPos()).executes(ctx -> {
+                        // prueba de las trampas de Create: plataforma de 40x13 con una de cada
+                        var l = ctx.getSource().getLevel();
+                        BlockPos o = net.minecraft.commands.arguments.coordinates.BlockPosArgument.getLoadedBlockPos(ctx, "pos");
+                        for (int x = -2; x <= 40; x++) for (int z = -6; z <= 6; z++) {
+                            l.setBlock(o.offset(x, -1, z), net.minecraft.world.level.block.Blocks.BEDROCK.defaultBlockState(), 2);
+                            l.setBlock(o.offset(x, 0, z), net.minecraft.world.level.block.Blocks.WHITE_CONCRETE.defaultBlockState(), 2);
+                            for (int y = 1; y < 5; y++) l.setBlock(o.offset(x, y, z), net.minecraft.world.level.block.Blocks.AIR.defaultBlockState(), 2);
+                        }
+                        LuckyCreate.geyser(l, o.offset(2, 0, 0));
+                        LuckyCreate.spinner(l, o.offset(10, 0, 0), 14);
+                        LuckyCreate.belts(l, o.offset(16, 0, 0), net.minecraft.core.Direction.EAST, 4, 12, 64);
+                        LuckyCreate.ejector(l, o.offset(32, 0, 0), net.minecraft.core.Direction.EAST);
+                        return 1;
+                    })))
                     .then(Commands.literal("race")
                             .then(Commands.literal("map").then(Commands.argument("x0", com.mojang.brigadier.arguments.IntegerArgumentType.integer())
                                     .then(Commands.argument("x1", com.mojang.brigadier.arguments.IntegerArgumentType.integer()).executes(ctx -> {
